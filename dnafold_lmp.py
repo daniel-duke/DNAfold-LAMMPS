@@ -29,6 +29,7 @@ import os
 ## To Do
 # add cpu thermo output
 # distinguish comm cutoff from force cutoff
+# test
 
 
 ################################################################################
@@ -37,7 +38,7 @@ import os
 def main():
 
 	### where to get files
-	useDanielFiles = False
+	useDanielFiles = True
 
 	### special code to make Daniel happy
 	if useDanielFiles:
@@ -52,7 +53,7 @@ def main():
 		nsim = 1					# number of simulations, starting with given random seed and incrementing by 1 for each simulation
 
 		### choose parameters
-		nstep			= 1E7		# steps		- number of production steps
+		nstep			= 1E6		# steps		- number of production steps
 		nstep_relax		= 1E5		# steps		- number of relaxation steps
 		dump_every		= 1E4		# steps		- number of steps between positions dumps
 		dbox			= 40		# nm		- periodic boundary diameter
@@ -166,10 +167,10 @@ def main():
 
 		### write react files
 		nreact_bondHyb = writeReactHybBond(outReactFold, mis_d2_cuts, p)
-		nreact_bondMis = writeReactMisBond(outReactFold, mis_d2_cuts, p)
-		nreact_angleAct = writeReactAngleAct(outReactFold, backbone_neighbors, complements, is_crossover, p)
-		nreact_angleDeact = writeReactAngleDeact(outReactFold, backbone_neighbors, complements, is_crossover, p)
-		nreact_bridge, nreact_unbridge = writeReactBridge(outReactFold, backbone_neighbors, complements, is_crossover, p)
+		nreact_bondMis = 0 #writeReactMisBond(outReactFold, mis_d2_cuts, p)
+		nreact_angleAct = 0 #writeReactAngleAct(outReactFold, backbone_neighbors, complements, is_crossover, p)
+		nreact_angleDeact = 0 #writeReactAngleDeact(outReactFold, backbone_neighbors, complements, is_crossover, p)
+		nreact_bridge, nreact_unbridge = 0,0 #writeReactBridge(outReactFold, backbone_neighbors, complements, is_crossover, p)
 
 		### write lammps input file
 		writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_angleAct, nreact_angleDeact, nreact_bridge, nreact_unbridge, p)
@@ -215,7 +216,7 @@ def readInput(inFile=None, rseed=1, cadFile=None, rstapFile=None, oxFiles=None, 
 		'optCompEfunc': 	False,			# bool			- whether to optimize energy function for misbinding
 		'rseed_mis': 		rseed_mis,		# int			- random seed for misbinding (None to match general random seed)
 		'bridgeEnds':		False,			# bool			- whether to include end bridging reactions (if applicable)
-		'dehyb': 			True,			# bool			- whether to include dehybridization reactions
+		'dehyb': 			False,			# bool			- whether to include dehybridization reactions
 		'debug': 			False,			# bool			- whether to include debugging output
 		'T':				300,			# K				- temperature
 		'T_relax':			600,			# K				- temperature for relaxation (set to 300 if starting bound)
@@ -388,20 +389,16 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_crossove
 			r = randomStapPositions(r, strands, is_reserved_strand, p)
 	else:
 		r = initPositions(strands, p)
-	r = np.append(r,np.zeros((1,3)),axis=0)
+	r = np.vstack((r, r[:p.n_scaf], r[:p.n_scaf]))
 
 	### initialize
-	molecules = np.ones(p.nbead+1,dtype=int)
-	types = np.ones(p.nbead+1,dtype=int)
-	charges = np.ones(p.nbead+1)
+	molecules = np.ones(p.nbead+2*p.n_scaf,dtype=int)
+	types = np.ones(p.nbead+2*p.n_scaf,dtype=int)
+	charges = np.zeros(p.nbead+2*p.n_scaf)
 	bonds = np.zeros((0,3),dtype=int)
 	angles = np.zeros((0,4),dtype=int)
 
-	### scaffold atoms
-	for bi in range(p.n_scaf):
-		charges[bi] = is_crossover[bi] + 1
-
-	### staple atoms
+	### adjust molecule and type for staples
 	for ci in range(p.stap_copies):
 		for obi in range(p.n_scaf,p.n_ori):
 			rbi = obi + ci*p.n_stap
@@ -411,10 +408,23 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_crossove
 				types[rbi] = 3
 				r[rbi] = [0,0,0]
 
+	### set type for rigid body duplicate beads
+	types[p.nbead:p.nbead+p.n_scaf] = 4
+	types[p.nbead+p.n_scaf:p.nbead+2*p.n_scaf] = 5
+
+	### set hyb charges
+	for bi in range(p.nbead, p.nbead+p.n_scaf):
+		charges[bi] = 1
+
+	### set angle charges
+	for bi in range(p.n_scaf):
+		charges[bi] = is_crossover[bi] + 1
+
 	### dummy atom
-	molecules[p.nbead] = 0
-	types[p.nbead] = 3
-	charges[p.nbead] = 0
+	r = np.vstack((r,np.zeros((1,3))))
+	molecules = np.append(molecules,0)
+	types = np.append(types,3)
+	charges = np.append(charges,0)
 
 	### scaffold backbone bonds
 	for bi in range(p.n_scaf-1):
@@ -446,10 +456,19 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_crossove
 			nhyb += 1
 			if not is_reserved_strand[strands[complements[bi]]] and (p.forceBind or p.startBound):
 				type = 2
-				atom1 = bi + 1
+				atom1 = bi + p.nbead + p.n_scaf + 1
 				atom2 = complements[bi] + 1
 				bonds = np.append(bonds,[[type,atom1,atom2]],axis=0)
-				charges[complements[bi]] = 2
+				charges[bi+p.nbead] = 2
+
+	### dummy bonds
+	for bi in range(p.n_scaf):
+		type = 3
+		atom1 = bi + 1
+		atom2 = bi + p.nbead + 1
+		atom3 = bi + p.nbead + p.n_scaf + 1
+		bonds = np.append(bonds,[[type,atom1,atom2]],axis=0)
+		bonds = np.append(bonds,[[type,atom2,atom3]],axis=0)
 
 	### angles
 	nangle = 0
@@ -462,7 +481,7 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_crossove
 					if not is_reserved_strand[strands[complements[bi_5p]]] and not is_reserved_strand[strands[complements[bi]]] and not is_reserved_strand[strands[complements[bi_3p]]]:
 						if p.circularScaf or (bi != 0 and bi != p.n_scaf-1):
 							type = is_crossover[bi] + 1
-							atom1 = bi_5p + 1
+							atom1 = bi_5p +  1
 							atom2 = bi + 1
 							atom3 = bi_3p + 1
 							angles = np.append(angles,[[type,atom1,atom2,atom3]],axis=0)
@@ -471,9 +490,19 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_crossove
 	### count bond types
 	nbondType = 3 + p.nmisBond
 
+	### define rigid bodies
+	rigid_bodies = np.arange(p.nbead)+1
+	rigid_bodies = np.hstack((rigid_bodies, rigid_bodies[:p.n_scaf], rigid_bodies[:p.n_scaf]))
+	rigid_bodies = np.append(rigid_bodies,0)
+
+	### expand complementary factors
+	comp_factors = np.vstack((comp_factors, comp_factors[:p.n_scaf], comp_factors[:p.n_scaf]))
+	comp_factors = np.vstack((comp_factors,np.zeros((1,p.ncompFactor))))
+
 	### write geometry file
 	outGeoFile = outSimFold + "geometry.in"
-	ars.writeGeo(outGeoFile, p.dbox, r, molecules, types, bonds, angles, nbondType=nbondType, nangleType=2, charges=charges, extras=comp_factors)
+	extras = np.column_stack((comp_factors,rigid_bodies))	
+	ars.writeGeo(outGeoFile, p.dbox, r, molecules, types, bonds, angles, nbondType=nbondType, nangleType=2, charges=charges, extras=extras)
 
 	### return positions (without dummy atom)
 	r = r[0:p.nbead]
@@ -597,10 +626,10 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 		### read geometry data
 		f.write(
 			"## Geometry\n"
-			"fix CFs         all property/atom")
-		for i in range(p.ncompFactor): f.write(f" d_CF{i+1}")
+			"fix extras      all property/atom")
+		for i in range(p.ncompFactor+1): f.write(f" d_extra{i+1}")
 		f.write("\n"
-			"read_data       geometry.in fix CFs NULL Extras &\n"
+			"read_data       geometry.in fix extras NULL Extras &\n"
 			"                extra/bond/per/atom 10 &\n"
 			"                extra/angle/per/atom 10 &\n"
 			"                extra/special/per/atom 100\n\n")
@@ -612,8 +641,10 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 		   f"neigh_modify    every {int(neigh_every)}\n"
 		   f"pair_style      hybrid zero 0.0 lj/cut {p.r12_cut_WCA:0.2f}\n"
 			"pair_modify     pair lj/cut shift yes\n"
-		   f"pair_coeff      * * lj/cut {p.epsilon:0.2f} {p.sigma:0.2f} {p.r12_cut_WCA:0.2f}\n"
-		   f"pair_coeff      * 3 zero\n"
+		   f"pair_coeff      * * zero\n"
+		   f"pair_coeff      2 2 lj/cut {p.epsilon:0.2f} {p.sigma:0.2f} {p.r12_cut_WCA:0.2f}\n"
+		   f"pair_coeff      5 5 lj/cut {p.epsilon:0.2f} {p.sigma:0.2f} {p.r12_cut_WCA:0.2f}\n"
+		   f"pair_coeff      2 5 lj/cut {p.epsilon:0.2f} {p.sigma:0.2f} {p.r12_cut_WCA:0.2f}\n"
 			"special_bonds   lj 0.0 1.0 1.0\n"
 		   f"comm_modify     cutoff {comm_cut}\n")
 
@@ -639,26 +670,27 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 
 		### group atoms
 		for i in range(p.ncompFactor): f.write(
-		   f"variable        varCF{i+1} atom d_CF{i+1}\n")
+		   f"variable        varCF{i+1} atom d_extra{i+1}\n")
 		f.write(
+		   f"variable        varRB atom d_extra{p.ncompFactor+1}\n"
 			"variable        varQ atom q\n"
 			"variable        varID atom id\n"
-		   f"group           scaf type == 1\n"
 		   f"group           real id <= {p.nbead}\n"
-			"group           mobile type 1 2\n"
+			"group           scaf_mobile type 1 4 5\n"
+			"group           stap_mobile type 2\n"
 		   f"thermo          {int(p.dump_every*10)}\n\n")
 
 		### relax everything
 		if p.nstep_relax > 0: f.write(
 			"## Relaxation\n"
-		   f"fix             tstat1 mobile langevin {p.T_relax} {p.T_relax} {1/p.gamma_t:0.4f} {p.rseed}\n"
-			"fix             tstat2 mobile nve/limit 0.1\n"
+		   f"fix             tstat1 scaf_mobile rigid/nve custom v_varRB langevin {p.T_relax} {p.T_relax} {1/p.gamma_t:0.4f} {p.rseed}\n"
+		   f"fix             tstat2 stap_mobile langevin {p.T} {p.T} {1/p.gamma_t:0.4f} {p.rseed}\n"
+			"fix             tstat3 stap_mobile nve\n"
 		   f"timestep        {p.dt}\n"
-		   f"run             {int(p.nstep_relax)}\n"
-		   f"fix             tstat1 mobile langevin {p.T_relax} {p.T} {1/p.gamma_t:0.4f} {p.rseed}\n"
 		   f"run             {int(p.nstep_relax)}\n"
 			"unfix           tstat1\n"
 			"unfix           tstat2\n"
+			"unfix           tstat3\n"
 			"reset_timestep  0\n\n")
 
 		#-------- molecule templates --------#
@@ -704,7 +736,7 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 
 		### bond hybridization reactions
 		for ri in range(nreact_bondHyb): f.write(
-		   f" &\n                react bondHyb{ri+1} all {int(react_every_bondHyb)} 0.0 {r12_cut_react_hybBond:.1f} hybBond{ri+1}_mol_bondNo hybBond{ri+1}_mol_bondYa react/bondHyb{ri+1}_map.txt custom_charges 2")
+		   f" &\n                react bondHyb{ri+1} all {int(react_every_bondHyb)} 0.0 {r12_cut_react_hybBond:.1f} hybBond{ri+1}_mol_bondNo hybBond{ri+1}_mol_bondYa react/bondHyb{ri+1}_map.txt custom_charges 3")
 		
 		### bond dehybridization reactions
 		for ri in range(nreact_bondDehyb): f.write(
@@ -766,8 +798,9 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 		### production
 		f.write(
 			"## Production\n"
-		   f"fix             tstat1 mobile langevin {p.T} {p.T} {1/p.gamma_t:0.4f} {p.rseed}\n"
-			"fix             tstat2 mobile nve\n"
+		   f"fix             tstat1 scaf_mobile rigid/nve custom v_varRB langevin {p.T} {p.T} {1/p.gamma_t:0.4f} {p.rseed}\n"
+		   f"fix             tstat2 stap_mobile langevin {p.T} {p.T} {1/p.gamma_t:0.4f} {p.rseed}\n"
+			"fix             tstat3 stap_mobile nve\n"
 		   f"timestep        {p.dt}\n"
 		   f"dump            dumpT real custom {int(p.dump_every)} trajectory.dat id mol xs ys zs\n"
 			"dump_modify     dumpT sort id append yes\n"
@@ -806,25 +839,14 @@ def writeReactHybBond(outReactFold, mis_d2_cuts, p):
 	frags_all = []
 
 	### two flanking scaffold beads
-	atoms = [ [0,-1,0], [1,0,1], [0,-1,2], [0,-1,3] ]
-	bonds = [ [0,2,0], [0,0,3] ]
-	edges = [ 1, 2, 3 ]
-	frags = [ [0], [1], [2], [3] ]
+	atoms = [ [4,-1,0], [1,-1,1], [3,0,2] ]
+	bonds = [ [2,0,2] ]
+	edges = [ 1, 2 ]
+	frags = [ [0], [1], [2] ]
 	atoms_all.append(atoms)
 	bonds_all.append(bonds)
 	edges_all.append(edges)
 	frags_all.append(frags)
-
-	### one flanking scaffold bead
-	if not p.circularScaf:
-		atoms = [ [0,-1,0], [1,0,1], [0,-1,2] ]
-		bonds = [ [0,2,0] ]
-		edges = [ 1, 2 ]
-		frags = [ [0], [1], [2] ]
-		atoms_all.append(atoms)
-		bonds_all.append(bonds)
-		edges_all.append(edges)
-		frags_all.append(frags)
 
 	### loop over reactions
 	nreact = len(atoms_all)
@@ -842,7 +864,7 @@ def writeReactHybBond(outReactFold, mis_d2_cuts, p):
 
 		### reaction adjustments (add hyb bond)
 		bonds.append([1,0,1])
-		atoms[1][1] = 1
+		atoms[2][1] = 1
 
 		### post-reaction template
 		molFile = f"{outReactFold}hybBond{ri+1}_mol_bondYa.txt"
@@ -872,7 +894,7 @@ def writeReactHybBond(outReactFold, mis_d2_cuts, p):
 				f.write(f"{edges[edgei]+1}\n")
 
 			f.write("\nConstraints\n\n")
-			f.write(f"custom \"round(rxnsum(v_varQ,2)) == 1\"\n")							# ensure unbound hyb status
+			f.write(f"custom \"round(rxnsum(v_varQ,3)) == 1\"\n")							# ensure unbound hyb status
 			if p.nmisBond == 0:
 				f.write(f"custom \"rxnsum(v_varCF1,1) == rxnsum(v_varCF1,2)\"\n")			# ensure full complimintarity (for no misbinding)
 			else:
@@ -892,16 +914,12 @@ def writeReactHybBond(outReactFold, mis_d2_cuts, p):
 		### only if dehybridization
 		if p.dehyb:
 
-			### count constraints
-			ncons = sum(1 for x in atoms if x[0] == 0)
-
 			mapFile = f"{outReactFold}bondDehyb{ri+1}_map.txt"
 			with open(mapFile, 'w') as f:
 
 				f.write("## Hybridization\n")
 				f.write(f"{natom} equivalences\n")
 				f.write(f"{nedge} edgeIDs\n")
-				f.write(f"{ncons} constraints\n")
 
 				f.write(f"\nInitiatorIDs\n\n")
 				f.write("1\n")
@@ -910,11 +928,6 @@ def writeReactHybBond(outReactFold, mis_d2_cuts, p):
 				f.write(f"\nEdgeIDs\n\n")
 				for edgei in range(nedge):
 					f.write(f"{edges[edgei]+1}\n")
-
-				f.write("\nConstraints\n\n")
-				for atomi in range(natom):
-					if atoms[atomi][0] == 0:
-						f.write(f"custom \"rxnsum(v_varQ,{atomi+1}) == 1 || rxnsum(v_varQ,{atomi+1}) == 2\"\n")		# ensure angle deactivation
 
 				f.write("\nEquivalences\n\n")
 				for atomi in range(natom):
@@ -2403,7 +2416,7 @@ def calcCompFactors(complements, p):
 			mis_d2_cuts[i+1] = brentq(calcEnergyRoot, 0, efp.d_cut)**2
 
 	### set complementary factors
-	comp_factors = np.zeros((p.nbead+1, p.ncompFactor))
+	comp_factors = np.zeros((p.nbead, p.ncompFactor))
 	comp_factors[:p.n_scaf] = X.T
 	for rbi in range(p.n_scaf,p.nbead):
 		obi = rbi2obi(rbi, p)

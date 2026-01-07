@@ -1,6 +1,7 @@
 import armament as ars
 import numpy as np
 import matplotlib.pyplot as plt
+from scipy.stats import gaussian_kde
 from scipy.special import gammaln
 import shutil
 import pickle
@@ -14,6 +15,7 @@ def readAtomDump(datFile, nstep_skip=0, coarse_time=1, bdis='all', coarse_points
 	ignorePBC		= False		if 'ignorePBC' not in kwargs else kwargs['ignorePBC']
 	getDbox3s		= False		if 'getDbox3s' not in kwargs else kwargs['getDbox3s']
 	getUsedEvery	= False		if 'getUsedEvery' not in kwargs else kwargs['getUsedEvery']
+	report_every	= 1000		if 'report_every' not in kwargs else kwargs['report_every']
 	
 	### notes
 	# assumes the bdis array stores the atom indices starting from 1.
@@ -32,7 +34,9 @@ def readAtomDump(datFile, nstep_skip=0, coarse_time=1, bdis='all', coarse_points
 
 	### extract metadata
 	nbd_total = int(content[3].split()[0])
-	dump_every = int(content[nbd_total+10].split()[0]) - int(content[1].split()[0])
+	dump_every = 0
+	if len(content) > nbd_total+10:
+		dump_every = int(content[nbd_total+10].split()[0]) - int(content[1].split()[0])
 	nstep_recorded = int(len(content)/(nbd_total+9))
 	nstep_trimmed = int((nstep_recorded-nstep_skip-1)/coarse_time)+1
 	if nstep_trimmed <= 0:
@@ -98,8 +102,8 @@ def readAtomDump(datFile, nstep_skip=0, coarse_time=1, bdis='all', coarse_points
 				point_count += 1
 		if not ignorePBC:
 			points[i] = ars.applyPBC(points[i], dbox3s[i])
-		if (i+1)%1000 == 0:
-			print(f"Processed {i+1} steps...")
+		if (i+1)%report_every == 0:
+			print(f"processed {i+1} steps...")
 
 	### results
 	output = [ points, col2s ]
@@ -495,7 +499,7 @@ def writeGeo(geoFile, dbox3, r, molecules='auto', types='auto', bonds=None, angl
 			for i in range(natom):
 				f.write(f"\t{i+1:<{len_natom}}")
 				for j in range(nextra):
-					f.write(f" {extras[i][j]:>{len_extra[j]+e_precision+1}.{e_precision}f}")
+					f.write(f" {extras[i][j]:>{len_extra[j]+e_precision+2}.{e_precision}f}")
 				f.write("\n")
 
 
@@ -593,19 +597,39 @@ def magicPlot(pubReady=False):
 
 
 ### plot a nice histogram
-def plotHist(A, Alabel=None, title=None, figLabel="Hist", nbin='auto', Alim_bin='auto', Alim_plot='auto', Ylabel='auto', useDensity=False, **kwargs):
+def plotHist(A, Alabel=None, title=None, figLabel="Hist", nbin='auto', Alim_bin='auto', Alim_plot='auto', Ylabel='auto', useDensity=False, rng=np.random, **kwargs):
+
+	### to do
+	# add error bars for bins (both sqrt(n) option and bootstrap option)
 
 	### additional keyword args
 	weights			= None		if 'weights' not in kwargs else kwargs['weights']
-	plotAsLine		= False		if 'plotAsLine' not in kwargs else kwargs['plotAsLine']
-	plotAvgLine		= False		if 'plotAvgLine' not in kwargs else kwargs['plotAvgLine']
-	avgLabel		= None	if 'avgLabel' not in kwargs else kwargs['avgLabel']
+	plotBins		= True		if 'plotBins' not in kwargs else kwargs['plotBins']
+	plotLine		= False		if 'plotLine' not in kwargs else kwargs['plotLine']
+	plotGauss		= False		if 'plotGauss' not in kwargs else kwargs['plotGauss']
+	plotGaussErr	= False		if 'plotGaussErr' not in kwargs else kwargs['plotGaussErr']
+	color			= None		if 'color' not in kwargs else kwargs['color']
 	alpha			= 0.6		if 'alpha' not in kwargs else kwargs['alpha']
+	label			= None		if 'label' not in kwargs else kwargs['label']
+	plotAvg			= False		if 'plotAvg' not in kwargs else kwargs['plotAvg']
+	plotMed			= False		if 'plotMed' not in kwargs else kwargs['plotMed']
+	plotStd			= False		if 'plotStd' not in kwargs else kwargs['plotStd']
+	avg_label		= 'auto'	if 'avg_label' not in kwargs else kwargs['avg_label']
+	avg_color		= 'red'		if 'avg_color' not in kwargs else kwargs['avg_color']
+	med_label		= 'auto'	if 'med_label' not in kwargs else kwargs['med_label']
+	med_color		= 'red'		if 'med_color' not in kwargs else kwargs['med_color']
+	std_label		= 'auto'	if 'std_label' not in kwargs else kwargs['std_label']
+	std_color		= 'red'		if 'std_color' not in kwargs else kwargs['std_color']
 
-	### notes
-	# if plotting multiple histograms in the same plot, be careful with plotAvgLine (the legend might be wonky)
+	### ensure valid plot type combination
+	if not plotBins and not plotLine and not plotGauss:
+		print("Flag: Skipping histogram plot - at least one plot type (bins, line, gauss) must be true.")
+		return
+	if plotLine and plotGauss:
+		print("Flag: Skipping histogram plot - cannot plot both line and gauss.")
+		return
 
-	### interpret input
+	### interpret binning input
 	if isinstance(nbin, str) and nbin == 'auto':
 		nbin = ars.optbins(A, 50)
 	elif not ars.isinteger(nbin):
@@ -613,6 +637,9 @@ def plotHist(A, Alabel=None, title=None, figLabel="Hist", nbin='auto', Alim_bin=
 		return
 	if isinstance(Alim_bin, str) and Alim_bin == 'auto':
 		Alim_bin = [ min(A), max(A) ]
+		if Alim_bin[0] == Alim_bin[1]:
+			print("Flag: Skipping hitogram plot - all values are the same.")
+			return
 	elif not ars.isarray(Alim_bin) or len(Alim_bin) != 2:
 		print("Flag: Skipping histogram plot - variable limits must be either 'auto' or 2-element array.")
 		return
@@ -620,24 +647,123 @@ def plotHist(A, Alabel=None, title=None, figLabel="Hist", nbin='auto', Alim_bin=
 		dAbin = (Alim_bin[1]-Alim_bin[0])/nbin
 		Alim_plot = [ Alim_bin[0]-dAbin/2, Alim_bin[1]+dAbin/2 ]
 	elif not ars.isarray(Alim_plot) or len(Alim_plot) != 2:
-		print("Flag: Skipping histogram plot - variable limits must be either 'auto' or 2-element array.")
-		return
-	if avgLabel is not None:
-		avgLabel = "$\\mu_{\\textrm{" + f"{avgLabel}" + "}}$"
-	else:
-		avgLabel = f"$\\mu$"
+		if Alim_plot is not None:
+			print("Flag: Skipping histogram plot - variable limits must be None, 'auto', or 2-element array.")
+			return
 
-	### plot histogram
+	### interpret line labels
+	if avg_label == 'auto':
+		avg_label = f"$\\mu$"
+	elif avg_label is not None:
+		avg_label = "$\\mu_{\\textrm{" + f"{avg_label}" + "}}$"
+	if med_label == 'auto':
+		med_label = f"$M$"
+	elif med_label is not None:
+		med_label = "$M_{\\textrm{" + f"{med_label}" + "}}$"
+	if std_label == 'auto':
+		std_label = f"$\\sigma$"
+	elif std_label is not None:
+		std_label = "$\\sigma_{\\textrm{" + f"{std_label}" + "}}$"
+
+	### calculate statistics
+	if plotAvg or plotStd:
+		avg = np.mean(A)
+	if plotMed:
+		med = np.median(A)
+	if plotStd:
+		std = np.std(A)
+
+	### plot histogram bins
 	plt.figure(figLabel)
-	if plotAsLine == False:
-		plt.hist(A, nbin, weights=weights, range=Alim_bin, density=useDensity, alpha=alpha, edgecolor='black')
-	else:
+	if plotBins:
+		patches = plt.hist(A, nbin, weights=weights, range=Alim_bin, density=useDensity, color=color, alpha=alpha)[2]
+		if not plotLine and not plotGauss:
+			plt.hist(A, nbin, weights=weights, range=Alim_bin, density=useDensity, facecolor='none', edgecolor='black')
+		if label is not None:
+			patches[0].set_label(label)
+		color = patches[0].get_facecolor()
+
+	### plot histogram as line
+	if plotLine:
 		heights, edges = np.histogram(A, nbin, weights=weights, range=Alim_bin, density=useDensity)
 		edges = edges[:len(edges)-1] + 1/2*(edges[1]-edges[0])
-		plt.plot(edges, heights, color='black')
-	if plotAvgLine:
-		plt.axvline(np.mean(A), color='red', linestyle='--', label=f"{avgLabel} = {np.mean(A):0.2f}")
-	plt.xlim(Alim_plot)
+		curve = plt.plot(edges, heights, color=color, linewidth=2, alpha=1)[0]
+		if not plotBins:
+			color = curve.get_color()
+			if label is not None:
+				curve.set_label(label)
+
+	### plot histogram as gaussian kernel-density estimate
+	if plotGauss:
+		npoint_gauss = 100
+		X = np.linspace(Alim_bin[0], Alim_bin[1], npoint_gauss)
+		Y = gaussian_kde(A, weights=weights)(X)
+		if not useDensity:
+			dA_bin = (Alim_bin[1]-Alim_bin[0])/nbin
+			Y *= len(A)*dA_bin
+		curve = plt.plot(X, Y, color=color, linewidth=2, alpha=1)[0]
+		if not plotBins:
+			color_data = curve.get_color()
+			if label is not None:
+				curve.set_label(label)
+
+		### plot gaussian KDE fit error
+		if plotGaussErr:
+			nbootstrap = 100
+			boot = np.zeros((nbootstrap, npoint_gauss))
+			if weights is None:
+				weights = np.ones(len(A))
+			probs = weights / np.sum(weights)
+			for b in range(nbootstrap):
+				idxs = rng.choice(len(A), size=len(A), replace=True, p=probs)
+				boot[b] = gaussian_kde(A[idxs], weights=weights[idxs])(X)
+			Y_lower = np.percentile(boot, 5, axis=0)
+			Y_upper = np.percentile(boot, 95, axis=0)
+			if not useDensity:
+				dA_bin = (Alim_bin[1]-Alim_bin[0])/nbin
+				Y_lower *= len(A)*dA_bin
+				Y_upper *= len(A)*dA_bin
+			plt.fill_between(X, Y_lower, Y_upper, color=color, alpha=0.2, linewidth=0)
+
+	### plot average line
+	if plotAvg:
+		line = plt.axvline(avg, linestyle='--', linewidth=2, alpha=1)
+		if avg_color == 'match':
+			line.set_color(color)
+		else:
+			line.set_color(avg_color)
+		if avg_label is not None:
+			line.set_label(f"{avg_label} = {avg:0.2f}")
+
+	### plot median line
+	if plotMed:
+		line = plt.axvline(med, linestyle='-.', linewidth=2, alpha=1)
+		if med_color == 'match':
+			line.set_color(color)
+		else:
+			line.set_color(med_color)
+		if med_label is not None:
+			line.set_label(f"{med_label} = {med:0.2f}")
+
+	### plot standard deviation lines
+	if plotStd:
+		line = plt.axvline(avg+std, linestyle=':', linewidth=2, alpha=1)
+		if std_color == 'match':
+			line.set_color(color)
+		else:
+			line.set_color(std_color)
+		line = plt.axvline(avg-std, linestyle=':', linewidth=2, alpha=1)
+		if std_color == 'match':
+			line.set_color(color)
+		else:
+			line.set_color(std_color)
+		if std_label is not None:
+			line.set_label(f"{std_label} = {std:0.2f}")
+
+	### formatting
+	plt.ylim(bottom=0, auto=True)
+	if Alim_plot is not None:
+		plt.xlim(Alim_plot)
 	if Alabel is not None:
 		plt.xlabel(Alabel)
 	if Ylabel == 'auto':
@@ -649,12 +775,12 @@ def plotHist(A, Alabel=None, title=None, figLabel="Hist", nbin='auto', Alim_bin=
 		plt.ylabel(Ylabel)
 	if title is not None:
 		plt.title(title)
-	if plotAvgLine:
+	if label or (plotAvg and avg_label is not None) or (plotMed and med_label is not None) or (plotStd and std_label is not None):
 		plt.legend()
 
 
 ### shift trajectory, placing the given point at the center, optionally unwrapping molecules at boundary
-def centerPointsMolecule(points, molecules, dbox3s, center=1, unwrap=True):
+def centerPointsMolecule(points, molecules, dbox3s, center=1, unwrap=True, report_every=100):
 
 	### notes
 	# as the notation suggests, the indices contained in molecules must start at 1.
@@ -698,14 +824,14 @@ def centerPointsMolecule(points, molecules, dbox3s, center=1, unwrap=True):
 		### set centering point
 		if center == 'none':
 			com = np.zeros(3)
-		elif center == 'com_points' or center == 'com_beads' or center == 'com_bases':
+		elif center == 'com' or center == 'com_points' or center == 'com_beads' or center == 'com_bases':
 			com = ars.calcCOMnoDummy(points[i], dbox3s[i])
 		elif center == 'com_molecules' or center == 'com_clusters':
 			com = ars.calcCOMnoDummy(molecule_coms, dbox3s[i])
 		elif ars.isinteger(center) and center <= nmolecule:
-			com = molecule_coms[center-1,:]
+			com = molecule_coms[center-1]
 		else:
-			print("Error: Cannot center points - center must be either 'none', 'com_points', 'com_molecules', or integer <= nmolecule.\n")
+			print("Error: Cannot center points - center must be either 'none', 'com', 'com_molecules', or integer <= nmolecule.\n")
 			sys.exit()
 
 		### center the points
@@ -724,8 +850,8 @@ def centerPointsMolecule(points, molecules, dbox3s, center=1, unwrap=True):
 				points_centered[i,j] = ref + ars.applyPBC(points_centered[i,j]-ref, dbox3s[i])
 
 		### progress update
-		if (i+1)%1000 == 0:
-			print(f"Centered {i+1} steps...")
+		if report_every and (i+1)%report_every == 0:
+			print(f"centered {i+1} steps...")
 
 	### result
 	return points_centered
@@ -837,7 +963,7 @@ def movingAvg(A, stride=1):
 	return np.pad(avg, (pad_left,pad_right), mode='edge')
 
 
-### divide vector my magnitude
+### divide vector by magnitude
 def unitVector(vector):
 	return vector / np.linalg.norm(vector)
 
@@ -853,7 +979,7 @@ def applyPBC(r, dbox):
 	return r - dbox*np.round(r/dbox)
 
 
-### get random unit vector with given number of dimensions
+### unit vector with random orientaiton and given number of dimensions
 def randUnitVec(rng=np.random, ndim=3):
 	return ars.unitVector(rng.normal(size=ndim))
 
@@ -896,7 +1022,7 @@ def sortPointsByMolecule(points, molecules):
 	for i in range(nstep):
 		n_molecule_count = np.zeros(nmolecule, dtype=int)
 		for j in range(npoint):
-			points_moleculed[molecules[j]-1][i,n_molecule_count[molecules[j]-1],:] = points[i,j,:]
+			points_moleculed[molecules[j]-1][i,n_molecule_count[molecules[j]-1]] = points[i,j]
 			n_molecule_count[molecules[j]-1] += 1
 	return points_moleculed
 
@@ -911,7 +1037,7 @@ def checkAllDummy(r):
 	return np.all(r==0)
 
 
-### test if files exist
+### determine if file exists
 def checkFileExist(file, name="the", required=True):
 	if os.path.isfile(file):
 		return True
@@ -939,10 +1065,10 @@ def createEmptyFold(newFold):
 
 ### render sequential array compactly
 def compressSeqArr(A):
-    if all(A[i]+1 == A[i+1] for i in range(len(A)-1)):
-        return f"[ {A[0]} ... {A[-1]} ]"
-    else:
-        return str(A)
+	if all(A[i]+1 == A[i+1] for i in range(len(A)-1)):
+		return f"[ {A[0]} ... {A[-1]} ]"
+	else:
+		return str(A)
 
 
 ### test if variable is numeric (both float and integer count)
