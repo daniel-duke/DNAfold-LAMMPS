@@ -29,7 +29,6 @@ import os
 ## To Do
 # add cpu thermo output
 # distinguish comm cutoff from force cutoff
-# test
 
 
 ################################################################################
@@ -44,7 +43,7 @@ def main():
 	if useDanielFiles:
 
 		### chose design
-		desID = "2HBx4"				# design identification
+		desID = "2HBx1"				# design identification
 		simTag = ""					# appended to desID to get name of output folder
 		simType = "experiment"		# prepended to desID to get name of output folder within standard location
 		rstapTag = None				# tag for reserved staples file (None for not reserving staples)
@@ -56,7 +55,7 @@ def main():
 		nstep			= 1E6		# steps		- number of production steps
 		nstep_relax		= 1E5		# steps		- number of relaxation steps
 		dump_every		= 1E4		# steps		- number of steps between positions dumps
-		dbox			= 40		# nm		- periodic boundary diameter
+		dbox			= 20		# nm		- periodic boundary diameter
 		stap_copies		= 1 		# int		- number of copies for each staple
 		circularScaf	= True		# bool		- whether the scaffold is circular
 		scaf_shift		= 0			# int		- if linear scaffold, bead shift for cut location (3' end chasing 5' end)
