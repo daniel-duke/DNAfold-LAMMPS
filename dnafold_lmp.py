@@ -44,7 +44,7 @@ def main():
 
 		### chose design
 		desID = "ds_bp064"			# design identification
-		simTag = ""				# appended to desID to get name of output folder
+		simTag = ""					# appended to desID to get name of output folder
 		simType = "experiment"		# prepended to desID to get name of output folder within standard location
 		rstapTag = None				# tag for reserved staples file (None for not reserving staples)
 		confTag = None				# if starting bound, tag for oxDNA configuration file (None for caDNAno positions)
@@ -810,7 +810,7 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 			"fix             tstat2 real nve\n"
 			"fix             glue1 scaf attach pairs.txt\n"
 		   f"timestep        {p.dt}\n"
-		   f"dump            dumpT all custom {int(p.dump_every)} trajectory.dat id mol xs ys zs\n"
+		   f"dump            dumpT real custom {int(p.dump_every)} trajectory.dat id mol xs ys zs\n"
 			"dump_modify     dumpT sort id append yes\n"
 		   f"restart         {int(p.dump_every/2)} restart_binary1.out restart_binary2.out\n\n")
 
