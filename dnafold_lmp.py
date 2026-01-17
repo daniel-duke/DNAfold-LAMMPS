@@ -498,21 +498,13 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_crossove
 	### count bond types
 	nbondType = 3 + p.nmisBond
 
-	### define rigid bodies
-	rigid_bodies = np.arange(p.nbead)+1
-	rigid_bodies[p.n_scaf:] = 0
-	rigid_bodies = np.hstack((rigid_bodies, rigid_bodies[:p.n_scaf], rigid_bodies[:p.n_scaf]))
-	rigid_bodies = np.append(rigid_bodies,0)
-
 	### expand complementary factors
 	comp_factors = np.vstack((comp_factors, comp_factors[:p.n_scaf], comp_factors[:p.n_scaf]))
 	comp_factors = np.vstack((comp_factors,np.zeros((1,p.ncompFactor))))
 
 	### write geometry file
 	outGeoFile = outSimFold + "geometry.in"
-	extras = np.column_stack((comp_factors,rigid_bodies))
-	e_precision = [4]*p.ncompFactor + [0]
-	ars.writeGeo(outGeoFile, p.dbox, r, molecules, types, bonds, angles, nbondType=nbondType, nangleType=2, charges=charges, extras=extras, x_precision=4, e_precision=e_precision)
+	ars.writeGeo(outGeoFile, p.dbox, r, molecules, types, bonds, angles, nbondType=nbondType, nangleType=2, charges=charges, extras=comp_factors, x_precision=4)
 
 	### write pairs file
 	pairsFile = outSimFold + "pairs.txt"
@@ -644,7 +636,7 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 		f.write(
 			"## Geometry\n"
 			"fix extras      all property/atom")
-		for i in range(p.ncompFactor+1): f.write(f" d_extra{i+1}")
+		for i in range(p.ncompFactor): f.write(f" d_extra{i+1}")
 		f.write("\n"
 			"read_data       geometry.in fix extras NULL Extras &\n"
 			"                extra/bond/per/atom 10 &\n"
@@ -689,7 +681,6 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 		for i in range(p.ncompFactor): f.write(
 		   f"variable        varCF{i+1} atom d_extra{i+1}\n")
 		f.write(
-		   f"variable        varRB atom d_extra{p.ncompFactor+1}\n"
 			"variable        varQ atom q\n"
 			"variable        varID atom id\n"
 		   f"group           real id <= {p.nbead}\n"
@@ -700,85 +691,85 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 		### relax everything
 		if p.nstep_relax > 0: f.write(
 			"## Relaxation\n"
-		   f"fix             tstat1 scaf rigid/nve custom v_varRB langevin {p.T} {p.T} {1/p.gamma_t:0.4f} {p.rseed}\n"
-		   f"fix             tstat2 stap langevin {p.T} {p.T} {1/p.gamma_t:0.4f} {p.rseed}\n"
-			"fix             tstat3 stap nve\n"
+		   f"fix             tstat1 real langevin {p.T} {p.T} {1/p.gamma_t:0.4f} {p.rseed}\n"
+			"fix             tstat2 real nve\n"
+			"fix             glue1 scaf attach pairs.txt\n"
 		   f"timestep        {p.dt}\n"
 		   f"run             {int(p.nstep_relax)}\n"
 			"unfix           tstat1\n"
 			"unfix           tstat2\n"
-			"unfix           tstat3\n"
+			"unfix           glue1\n"
 			"reset_timestep  0\n\n")
 
 		#-------- molecule templates --------#
 
-		### molecule template header
-		f.write(
-			"## Molecules\n")
+		# ### molecule template header
+		# f.write(
+		# 	"## Molecules\n")
 
-		### hyb bond templates
-		for ri in range(nreact_bondHyb): f.write(
-		   f"molecule        hybBond{ri+1}_mol_bondNo react/hybBond{ri+1}_mol_bondNo.txt\n"
-		   f"molecule        hybBond{ri+1}_mol_bondYa react/hybBond{ri+1}_mol_bondYa.txt\n")
+		# ### hyb bond templates
+		# for ri in range(nreact_bondHyb): f.write(
+		#    f"molecule        hybBond{ri+1}_mol_bondNo react/hybBond{ri+1}_mol_bondNo.txt\n"
+		#    f"molecule        hybBond{ri+1}_mol_bondYa react/hybBond{ri+1}_mol_bondYa.txt\n")
 
-		### misbinding templates
-		for ri in range(nreact_bondMis): f.write(
-		   f"molecule        misBond{ri+1:0>{len_nrbM}}_mol react/misBond{ri+1:0>{len_nrbM}}_mol.txt\n")
+		# ### misbinding templates
+		# for ri in range(nreact_bondMis): f.write(
+		#    f"molecule        misBond{ri+1:0>{len_nrbM}}_mol react/misBond{ri+1:0>{len_nrbM}}_mol.txt\n")
 
-		### angle activation templates
-		for ri in range(nreact_angleAct): f.write(
-		   f"molecule        angleAct{ri+1:0>{len_nraH}}_mol react/angleAct{ri+1:0>{len_nraH}}_mol.txt\n")
+		# ### angle activation templates
+		# for ri in range(nreact_angleAct): f.write(
+		#    f"molecule        angleAct{ri+1:0>{len_nraH}}_mol react/angleAct{ri+1:0>{len_nraH}}_mol.txt\n")
 
-		### angle deactivation templates
-		for ri in range(nreact_angleDeact): f.write(
-		   f"molecule        angleDeact{ri+1}_mol react/angleDeact{ri+1}_mol.txt\n")
+		# ### angle deactivation templates
+		# for ri in range(nreact_angleDeact): f.write(
+		#    f"molecule        angleDeact{ri+1}_mol react/angleDeact{ri+1}_mol.txt\n")
 
-		### bridge templates
-		for ri in range(nreact_bridge): f.write(
-		   f"molecule        bridge_mol_bondNo react/bridge_mol_bondNo.txt\n"
-		   f"molecule        bridge_mol_bondYa react/bridge_mol_bondYa.txt\n")
+		# ### bridge templates
+		# for ri in range(nreact_bridge): f.write(
+		#    f"molecule        bridge_mol_bondNo react/bridge_mol_bondNo.txt\n"
+		#    f"molecule        bridge_mol_bondYa react/bridge_mol_bondYa.txt\n")
 
-		### bridge breaking templates
-		for ri in range(nreact_unbridge): f.write(
-		   f"molecule        unbridge{ri+1}_mol_bondYa react/unbridge{ri+1}_mol_bondYa.txt\n"
-		   f"molecule        unbridge{ri+1}_mol_bondNo react/unbridge{ri+1}_mol_bondNo.txt\n")
-		f.write("\n")
+		# ### bridge breaking templates
+		# for ri in range(nreact_unbridge): f.write(
+		#    f"molecule        unbridge{ri+1}_mol_bondYa react/unbridge{ri+1}_mol_bondYa.txt\n"
+		#    f"molecule        unbridge{ri+1}_mol_bondNo react/unbridge{ri+1}_mol_bondNo.txt\n")
+		# f.write("\n")
 
 		#-------- reactions --------#
 
-		### reaction header
-		f.write(
-			"## Reactions\n"
-			"fix             reactions all bond/react reset_mol_ids no file dump_reactions.txt")
+		# ### reaction header
+		# f.write(
+		# 	"## Reactions\n"
+		# 	"fix             reactions all bond/react reset_mol_ids no file dump_reactions.txt")
 
-		### bond hybridization reactions
-		for ri in range(nreact_bondHyb): f.write(
-		   f" &\n                react bondHyb{ri+1} all {int(react_every_bondHyb)} 0.0 {r12_cut_react_hybBond:.1f} hybBond{ri+1}_mol_bondNo hybBond{ri+1}_mol_bondYa react/bondHyb{ri+1}_map.txt custom_charges 3")
+		# ### bond hybridization reactions
+		# for ri in range(nreact_bondHyb): f.write(
+		#    f" &\n                react bondHyb{ri+1} all {int(react_every_bondHyb)} 0.0 {r12_cut_react_hybBond:.1f} hybBond{ri+1}_mol_bondNo hybBond{ri+1}_mol_bondYa react/bondHyb{ri+1}_map.txt custom_charges 3")
 		
-		### bond dehybridization reactions
-		for ri in range(nreact_bondDehyb): f.write(
-		   f" &\n                react bondDehyb{ri+1} all {int(react_every_bondDehyb)} {r12_cut_react_hybBond:.1f} {comm_cut} hybBond{ri+1}_mol_bondYa hybBond{ri+1}_mol_bondNo react/bondDehyb{ri+1}_map.txt custom_charges 2")
+		# ### bond dehybridization reactions
+		# for ri in range(nreact_bondDehyb): f.write(
+		#    f" &\n                react bondDehyb{ri+1} all {int(react_every_bondDehyb)} {r12_cut_react_hybBond:.1f} {comm_cut} hybBond{ri+1}_mol_bondYa hybBond{ri+1}_mol_bondNo react/bondDehyb{ri+1}_map.txt custom_charges 2")
 		
-		### misbinding reactions
-		for ri in range(nreact_bondMis): f.write(
-		   f" &\n                react bondMis{ri+1:0>{len_nrbM}} all {int(react_every_bondMis)} 0.0 {r12_cut_react_hybBond:.1f} misBond{ri+1:0>{len_nrbM}}_mol misBond{ri+1:0>{len_nrbM}}_mol react/bondMis{ri+1:0>{len_nrbM}}_map.txt custom_charges 1")
+		# ### misbinding reactions
+		# for ri in range(nreact_bondMis): f.write(
+		#    f" &\n                react bondMis{ri+1:0>{len_nrbM}} all {int(react_every_bondMis)} 0.0 {r12_cut_react_hybBond:.1f} misBond{ri+1:0>{len_nrbM}}_mol misBond{ri+1:0>{len_nrbM}}_mol react/bondMis{ri+1:0>{len_nrbM}}_map.txt custom_charges 1")
 
-		### angle activation reactions
-		for ri in range(nreact_angleAct): f.write(
-		   f" &\n                react angleAct{ri+1:0>{len_nraH}} all {int(react_every_angleAct)} 0.0 3 angleAct{ri+1:0>{len_nraH}}_mol angleAct{ri+1:0>{len_nraH}}_mol react/angleAct{ri+1:0>{len_nraH}}_map.txt custom_charges 7")
+		# ### angle activation reactions
+		# for ri in range(nreact_angleAct): f.write(
+		#    f" &\n                react angleAct{ri+1:0>{len_nraH}} all {int(react_every_angleAct)} 0.0 3 angleAct{ri+1:0>{len_nraH}}_mol angleAct{ri+1:0>{len_nraH}}_mol react/angleAct{ri+1:0>{len_nraH}}_map.txt custom_charges 7")
 
-		### angle deactivation reactions
-		for ri in range(nreact_angleDeact): f.write(
-		   f" &\n                react angleDeact{ri+1} all {int(react_every_angleDeact)} {p.r12_cut_hyb:.1f} {comm_cut} angleDeact{ri+1}_mol angleDeact{ri+1}_mol react/angleDeact{ri+1}_map.txt custom_charges 1")
+		# ### angle deactivation reactions
+		# for ri in range(nreact_angleDeact): f.write(
+		#    f" &\n                react angleDeact{ri+1} all {int(react_every_angleDeact)} {p.r12_cut_hyb:.1f} {comm_cut} angleDeact{ri+1}_mol angleDeact{ri+1}_mol react/angleDeact{ri+1}_map.txt custom_charges 1")
 
-		### bridge making reaction
-		for ri in range(nreact_bridge): f.write(
-		   f" &\n                react bridge all {int(react_every_bondHyb)} 0.0 {r12_cut_react_bridge:.2f} bridge_mol_bondNo bridge_mol_bondYa react/bridge_map.txt custom_charges 3")
+		# ### bridge making reaction
+		# for ri in range(nreact_bridge): f.write(
+		#    f" &\n                react bridge all {int(react_every_bondHyb)} 0.0 {r12_cut_react_bridge:.2f} bridge_mol_bondNo bridge_mol_bondYa react/bridge_map.txt custom_charges 3")
 
-		### bridge breaking reactions
-		for ri in range(nreact_unbridge): f.write(
-		   f" &\n                react unbridge{ri+1} all {int(react_every_bondDehyb)} {p.r12_cut_hyb:.1f} {comm_cut} unbridge{ri+1}_mol_bondYa unbridge{ri+1}_mol_bondNo react/unbridge{ri+1}_map.txt custom_charges 1")
-		f.write("\n\n")
+		# ### bridge breaking reactions
+		# for ri in range(nreact_unbridge): f.write(
+		#    f" &\n                react unbridge{ri+1} all {int(react_every_bondDehyb)} {p.r12_cut_hyb:.1f} {comm_cut} unbridge{ri+1}_mol_bondYa unbridge{ri+1}_mol_bondNo react/unbridge{ri+1}_map.txt custom_charges 1")
+		# f.write("\n\n")
 
 		#-------- end reactions --------#
 	
@@ -815,11 +806,11 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 		### production
 		f.write(
 			"## Production\n"
-		   f"fix             tstat1 scaf rigid/nve custom v_varRB langevin {p.T} {p.T} {1/p.gamma_t:0.4f} {p.rseed}\n"
-		   f"fix             tstat2 stap langevin {p.T} {p.T} {1/p.gamma_t:0.4f} {p.rseed}\n"
-			"fix             tstat3 stap nve\n"
+		   f"fix             tstat1 real langevin {p.T} {p.T} {1/p.gamma_t:0.4f} {p.rseed}\n"
+			"fix             tstat2 real nve\n"
+			"fix             glue1 scaf attach pairs.txt\n"
 		   f"timestep        {p.dt}\n"
-		   f"dump            dumpT real custom {int(p.dump_every)} trajectory.dat id mol xs ys zs\n"
+		   f"dump            dumpT all custom {int(p.dump_every)} trajectory.dat id mol xs ys zs\n"
 			"dump_modify     dumpT sort id append yes\n"
 		   f"restart         {int(p.dump_every/2)} restart_binary1.out restart_binary2.out\n\n")
 
