@@ -1,4 +1,4 @@
-import armament as ars
+import arsenal as ars
 import utils
 import utilsLocal
 import parameters
@@ -43,8 +43,8 @@ def main():
 	if useDanielFiles:
 
 		### chose design
-		desID = "2HBx1"				# design identification
-		simTag = ""					# appended to desID to get name of output folder
+		desID = "ds_bp064"			# design identification
+		simTag = ""				# appended to desID to get name of output folder
 		simType = "experiment"		# prepended to desID to get name of output folder within standard location
 		rstapTag = None				# tag for reserved staples file (None for not reserving staples)
 		confTag = None				# if starting bound, tag for oxDNA configuration file (None for caDNAno positions)
@@ -55,9 +55,9 @@ def main():
 		nstep			= 1E6		# steps		- number of production steps
 		nstep_relax		= 1E5		# steps		- number of relaxation steps
 		dump_every		= 1E4		# steps		- number of steps between positions dumps
-		dbox			= 20		# nm		- periodic boundary diameter
+		dbox			= 40		# nm		- periodic boundary diameter
 		stap_copies		= 1 		# int		- number of copies for each staple
-		circularScaf	= True		# bool		- whether the scaffold is circular
+		circularScaf	= False		# bool		- whether the scaffold is circular
 		scaf_shift		= 0			# int		- if linear scaffold, bead shift for cut location (3' end chasing 5' end)
 		forceBind		= False		# bool		- whether to force hybridization (not applied if >1 staple copies)
 		startBound		= False		# bool		- whether to start at caDNAno positions
@@ -167,7 +167,7 @@ def main():
 		### write react files
 		nreact_bondHyb = writeReactHybBond(outReactFold, mis_d2_cuts, p)
 		nreact_bondMis = 0 #writeReactMisBond(outReactFold, mis_d2_cuts, p)
-		nreact_angleAct = 0 #writeReactAngleAct(outReactFold, backbone_neighbors, complements, is_crossover, p)
+		nreact_angleAct = writeReactAngleAct(outReactFold, backbone_neighbors, complements, is_crossover, p)
 		nreact_angleDeact = 0 #writeReactAngleDeact(outReactFold, backbone_neighbors, complements, is_crossover, p)
 		nreact_bridge, nreact_unbridge = 0,0 #writeReactBridge(outReactFold, backbone_neighbors, complements, is_crossover, p)
 
@@ -383,12 +383,21 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_crossove
 			r = utils.initPositionsOxDNA(cadFile, oxFiles[0], oxFiles[1])[0]
 		else:
 			r = utils.initPositionsCaDNAno(cadFile)[0]
-		r[p.n_scaf:] += stap_offset
+		for bi in range(p.n_scaf,p.stap_copies*p.n_stap):
+			r[bi] += stap_offset*ars.randUnitVec(rng=p.rng)
 		if p.reserveStap:
 			r = randomStapPositions(r, strands, is_reserved_strand, p)
 	else:
 		r = initPositions(strands, p)
-	r = np.vstack((r, r[:p.n_scaf], r[:p.n_scaf]))
+
+	### add dummy bead positions
+	dummy_offset = 0.01
+	for bi in range(p.n_scaf):
+		r_dummy = r[bi] + dummy_offset*ars.randUnitVec(rng=p.rng)
+		r = np.vstack((r, [r_dummy]))
+	for bi in range(p.n_scaf):
+		r_dummy = r[bi] + dummy_offset*ars.randUnitVec(rng=p.rng)
+		r = np.vstack((r, [r_dummy]))
 
 	### initialize
 	molecules = np.ones(p.nbead+2*p.n_scaf,dtype=int)
@@ -491,6 +500,7 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_crossove
 
 	### define rigid bodies
 	rigid_bodies = np.arange(p.nbead)+1
+	rigid_bodies[p.n_scaf:] = 0
 	rigid_bodies = np.hstack((rigid_bodies, rigid_bodies[:p.n_scaf], rigid_bodies[:p.n_scaf]))
 	rigid_bodies = np.append(rigid_bodies,0)
 
@@ -500,8 +510,16 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_crossove
 
 	### write geometry file
 	outGeoFile = outSimFold + "geometry.in"
-	extras = np.column_stack((comp_factors,rigid_bodies))	
-	ars.writeGeo(outGeoFile, p.dbox, r, molecules, types, bonds, angles, nbondType=nbondType, nangleType=2, charges=charges, extras=extras)
+	extras = np.column_stack((comp_factors,rigid_bodies))
+	e_precision = [4]*p.ncompFactor + [0]
+	ars.writeGeo(outGeoFile, p.dbox, r, molecules, types, bonds, angles, nbondType=nbondType, nangleType=2, charges=charges, extras=extras, x_precision=4, e_precision=e_precision)
+
+	### write pairs file
+	pairsFile = outSimFold + "pairs.txt"
+	with open(pairsFile, 'w') as f:
+		for bi in range(p.n_scaf):
+			f.write(f"{bi+1} {bi+p.nbead+1}\n")
+			f.write(f"{bi+1} {bi+p.nbead+p.n_scaf+1}\n")
 
 	### return positions (without dummy atom)
 	r = r[0:p.nbead]
@@ -675,16 +693,16 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 			"variable        varQ atom q\n"
 			"variable        varID atom id\n"
 		   f"group           real id <= {p.nbead}\n"
-			"group           scaf_mobile type 1 4 5\n"
-			"group           stap_mobile type 2\n"
+			"group           scaf type 1 4 5\n"
+			"group           stap type 2\n"
 		   f"thermo          {int(p.dump_every*10)}\n\n")
 
 		### relax everything
 		if p.nstep_relax > 0: f.write(
 			"## Relaxation\n"
-		   f"fix             tstat1 scaf_mobile rigid/nve custom v_varRB langevin {p.T_relax} {p.T_relax} {1/p.gamma_t:0.4f} {p.rseed}\n"
-		   f"fix             tstat2 stap_mobile langevin {p.T} {p.T} {1/p.gamma_t:0.4f} {p.rseed}\n"
-			"fix             tstat3 stap_mobile nve\n"
+		   f"fix             tstat1 scaf rigid/nve custom v_varRB langevin {p.T} {p.T} {1/p.gamma_t:0.4f} {p.rseed}\n"
+		   f"fix             tstat2 stap langevin {p.T} {p.T} {1/p.gamma_t:0.4f} {p.rseed}\n"
+			"fix             tstat3 stap nve\n"
 		   f"timestep        {p.dt}\n"
 		   f"run             {int(p.nstep_relax)}\n"
 			"unfix           tstat1\n"
@@ -731,7 +749,7 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 		### reaction header
 		f.write(
 			"## Reactions\n"
-			"fix             reactions all bond/react reset_mol_ids no")
+			"fix             reactions all bond/react reset_mol_ids no file dump_reactions.txt")
 
 		### bond hybridization reactions
 		for ri in range(nreact_bondHyb): f.write(
@@ -747,7 +765,7 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 
 		### angle activation reactions
 		for ri in range(nreact_angleAct): f.write(
-		   f" &\n                react angleAct{ri+1:0>{len_nraH}} all {int(react_every_angleAct)} 0.0 {p.r12_cut_hyb:.1f} angleAct{ri+1:0>{len_nraH}}_mol angleAct{ri+1:0>{len_nraH}}_mol react/angleAct{ri+1:0>{len_nraH}}_map.txt custom_charges 4")
+		   f" &\n                react angleAct{ri+1:0>{len_nraH}} all {int(react_every_angleAct)} 0.0 3 angleAct{ri+1:0>{len_nraH}}_mol angleAct{ri+1:0>{len_nraH}}_mol react/angleAct{ri+1:0>{len_nraH}}_map.txt custom_charges 7")
 
 		### angle deactivation reactions
 		for ri in range(nreact_angleDeact): f.write(
@@ -797,9 +815,9 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 		### production
 		f.write(
 			"## Production\n"
-		   f"fix             tstat1 scaf_mobile rigid/nve custom v_varRB langevin {p.T} {p.T} {1/p.gamma_t:0.4f} {p.rseed}\n"
-		   f"fix             tstat2 stap_mobile langevin {p.T} {p.T} {1/p.gamma_t:0.4f} {p.rseed}\n"
-			"fix             tstat3 stap_mobile nve\n"
+		   f"fix             tstat1 scaf rigid/nve custom v_varRB langevin {p.T} {p.T} {1/p.gamma_t:0.4f} {p.rseed}\n"
+		   f"fix             tstat2 stap langevin {p.T} {p.T} {1/p.gamma_t:0.4f} {p.rseed}\n"
+			"fix             tstat3 stap nve\n"
 		   f"timestep        {p.dt}\n"
 		   f"dump            dumpT real custom {int(p.dump_every)} trajectory.dat id mol xs ys zs\n"
 			"dump_modify     dumpT sort id append yes\n"
@@ -837,10 +855,40 @@ def writeReactHybBond(outReactFold, mis_d2_cuts, p):
 	edges_all = []
 	frags_all = []
 
-	### two flanking scaffold beads
+	### whole bead
 	atoms = [ [4,-1,0], [1,-1,1], [3,0,2] ]
 	bonds = [ [2,0,2] ]
 	edges = [ 1, 2 ]
+	frags = [ [0], [1], [2] ]
+	atoms_all.append(atoms)
+	bonds_all.append(bonds)
+	edges_all.append(edges)
+	frags_all.append(frags)
+
+	### half bead, 0 flank
+	atoms = [ [4,-1,0], [1,-1,1], [3,0,2], [1,-1,3] ]
+	bonds = [ [2,0,2], [1,0,3] ]
+	edges = [ 2, 3 ]
+	frags = [ [0], [1], [2] ]
+	atoms_all.append(atoms)
+	bonds_all.append(bonds)
+	edges_all.append(edges)
+	frags_all.append(frags)
+
+	### half bead, 1 flank
+	atoms = [ [4,-1,0], [1,-1,1], [3,0,2], [1,-1,3], [1,-1,4] ]
+	bonds = [ [2,0,2], [1,0,3], [0,1,4] ]
+	edges = [ 2, 3, 4 ]
+	frags = [ [0], [1], [2] ]
+	atoms_all.append(atoms)
+	bonds_all.append(bonds)
+	edges_all.append(edges)
+	frags_all.append(frags)
+
+	### half bead, 2 flank
+	atoms = [ [4,-1,0], [1,-1,1], [3,0,2], [1,-1,3], [1,-1,4], [1,-1,5] ]
+	bonds = [ [2,0,2], [1,0,3], [0,1,4], [0,1,5]  ]
+	edges = [ 2, 3, 4, 5 ]
 	frags = [ [0], [1], [2] ]
 	atoms_all.append(atoms)
 	bonds_all.append(bonds)
@@ -863,6 +911,8 @@ def writeReactHybBond(outReactFold, mis_d2_cuts, p):
 
 		### reaction adjustments (add hyb bond)
 		bonds.append([1,0,1])
+		if ri >= 1:
+			bonds.append([2,1,3])
 		atoms[2][1] = 1
 
 		### post-reaction template
@@ -882,7 +932,7 @@ def writeReactHybBond(outReactFold, mis_d2_cuts, p):
 			f.write("## Hybridization\n")
 			f.write(f"{natom} equivalences\n")
 			f.write(f"{nedge} edgeIDs\n")
-			f.write(f"2 constraints\n")
+			f.write(f"1 constraints\n")
 
 			f.write(f"\nInitiatorIDs\n\n")
 			f.write(f"1\n")
@@ -893,7 +943,7 @@ def writeReactHybBond(outReactFold, mis_d2_cuts, p):
 				f.write(f"{edges[edgei]+1}\n")
 
 			f.write("\nConstraints\n\n")
-			f.write(f"custom \"round(rxnsum(v_varQ,3)) == 1\"\n")							# ensure unbound hyb status
+			# f.write(f"custom \"round(rxnsum(v_varQ,3)) == 1\"\n")							# ensure unbound hyb status
 			if p.nmisBond == 0:
 				f.write(f"custom \"rxnsum(v_varCF1,1) == rxnsum(v_varCF1,2)\"\n")			# ensure full complimintarity (for no misbinding)
 			else:
@@ -1083,274 +1133,87 @@ def writeReactAngleAct(outReactFold, backbone_neighbors, complements, is_crossov
 	angls_all = []
 	edges_all = []
 
-	#-------- template loop --------#
+	a = 0
+	b = 1
+	c = 2
+	aD = 3
+	bD = 4
+	cD = 5
+	bDD = 6
+	a_5p = 7
+	c_3p = 8
 
-	### loop over all beads
-	for bi in range(p.n_scaf):
+	### no flank
+	atoms = [ [0,0,a], [0,0,b], [0,0,c], [3,-1,aD], [3,-1,bD], [3,-1,cD], [4,-1,bDD] ]
+	bonds = [ [0,a,b], [0,b,c], [2,a,aD], [2,b,bD], [2,c,cD], [2,bD,bDD] ]
+	angls = [ [0,a,b,c,1] ]
+	edges = [ aD, cD, bDD]
 
-		### get neighbors to central bead
-		bi_5p,bi_3p = getAssembledNeighbors(bi, backbone_neighbors, complements, p)
+	atoms_all.append(atoms)
+	bonds_all.append(bonds)
+	angls_all.append(angls)
+	edges_all.append(edges)
 
-		### skip if core scaffold is not present
-		if bi_5p == -1 or bi_3p == -1:
-			continue
+	### one flank, 0 on
+	atoms = [ [0,0,a], [0,0,b], [0,0,c], [3,-1,aD], [3,-1,bD], [3,-1,cD], [4,-1,bDD], [0,-1,a_5p] ]
+	bonds = [ [0,a,b], [0,b,c], [2,a,aD], [2,b,bD], [2,c,cD], [2,bD,bDD], [0,a_5p,a] ]
+	angls = [ [0,a,b,c,1], [0,a_5p,a,b,0] ]
+	edges = [ aD, cD, bDD, a_5p]
 
-		### skip if core scaffold is not fully complimentary
-		if complements[bi_5p] == -1 or complements[bi] == -1 or complements[bi_3p] == -1:
-			continue
+	atoms_all.append(atoms)
+	bonds_all.append(bonds)
+	angls_all.append(angls)
+	edges_all.append(edges)
 
-		### loop over configurational options (bridged ends, 5p staple copied, 3p staple copied)
-		for options in itertools.product([True, False], repeat=3):
+	### one flank, 1 on
+	atoms = [ [0,2,a], [0,0,b], [0,0,c], [3,-1,aD], [3,-1,bD], [3,-1,cD], [4,-1,bDD], [0,-1,a_5p] ]
+	bonds = [ [0,a,b], [0,b,c], [2,a,aD], [2,b,bD], [2,c,cD], [2,bD,bDD], [0,a_5p,a] ]
+	angls = [ [0,a,b,c,1], [0,a_5p,a,b,0] ]
+	edges = [ aD, cD, bDD, a_5p]
 
-			#-------- working 5' to 3' --------#
+	atoms_all.append(atoms)
+	bonds_all.append(bonds)
+	angls_all.append(angls)
+	edges_all.append(edges)
 
-			### core atoms
-			a = bi_5p
-			b = bi
-			c = bi_3p
-			aC = complements[a]
-			bC = complements[b]
-			cC = complements[c]
+	### two flank, 0 on
+	atoms = [ [0,0,a], [0,0,b], [0,0,c], [3,-1,aD], [3,-1,bD], [3,-1,cD], [4,-1,bDD], [0,-1,a_5p], [0,-1,c_3p] ]
+	bonds = [ [0,a,b], [0,b,c], [2,a,aD], [2,b,bD], [2,c,cD], [2,bD,bDD], [0,a_5p,a], [0,c,c_3p] ]
+	angls = [ [0,a,b,c,1], [0,a_5p,a,b,0], [0,b,c,c_3p,2] ]
+	edges = [ aD, cD, bDD, a_5p, c_3p]
 
-			### core topology
-			atoms_5to3 = [ [0,int(is_crossover[a]),a], [0,int(is_crossover[b]),b], [0,int(is_crossover[c]),c], [1,1,cC], [1,1,bC], [1,1,aC] ]
-			bonds_5to3 = [ [0,a,b], [0,b,c], [1,a,aC], [1,b,bC], [1,c,cC] ]
-			angls_5to3 = [ [int(is_crossover[b]),a,b,c,1] ]
-			edges_5to3 = [ cC, aC ]
+	atoms_all.append(atoms)
+	bonds_all.append(bonds)
+	angls_all.append(angls)
+	edges_all.append(edges)
 
-			### add scaffold 5' side topology
-			a_5p = getAssembledNeighbors(a, backbone_neighbors, complements, p)[0]
-			if a_5p != -1:
-				if backbone_neighbors[a][0] != -1 or options[0]:
-					atoms_5to3.append([0,-1,a_5p])
-					bonds_5to3.append([0,a_5p,a])
-					angls_5to3.append([int(is_crossover[a]),a_5p,a,b,0])
-					edges_5to3.append(a_5p)
+	### two flank, 1 on
+	atoms = [ [0,2,a], [0,0,b], [0,0,c], [3,-1,aD], [3,-1,bD], [3,-1,cD], [4,-1,bDD], [0,-1,a_5p], [0,-1,c_3p] ]
+	bonds = [ [0,a,b], [0,b,c], [2,a,aD], [2,b,bD], [2,c,cD], [2,bD,bDD], [0,a_5p,a], [0,c,c_3p] ]
+	angls = [ [0,a,b,c,1], [0,a_5p,a,b,0], [0,b,c,c_3p,2] ]
+	edges = [ aD, cD, bDD, a_5p, c_3p]
 
-			### add scaffold 3' side topology
-			c_3p = getAssembledNeighbors(c, backbone_neighbors, complements, p)[1]
-			if c_3p != -1:
-				if backbone_neighbors[c][1] != -1 or options[0]:
-					atoms_5to3.append([0,-1,c_3p])
-					bonds_5to3.append([0,c,c_3p])
-					angls_5to3.append([int(is_crossover[c]),b,c,c_3p,2])
-					edges_5to3.append(c_3p)
+	atoms_all.append(atoms)
+	bonds_all.append(bonds)
+	angls_all.append(angls)
+	edges_all.append(edges)
 
-			### initialize symmetric bonds
-			bonds_sym = []
+	### two flank, 2 on
+	atoms = [ [0,2,a], [0,0,b], [0,2,c], [3,-1,aD], [3,-1,bD], [3,-1,cD], [4,-1,bDD], [0,-1,a_5p], [0,-1,c_3p] ]
+	bonds = [ [0,a,b], [0,b,c], [2,a,aD], [2,b,bD], [2,c,cD], [2,bD,bDD], [0,a_5p,a], [0,c,c_3p] ]
+	angls = [ [0,a,b,c,1], [0,a_5p,a,b,0], [0,b,c,c_3p,2] ]
+	edges = [ aD, cD, bDD, a_5p, c_3p]
 
-			### add central staple 5' side topology
-			bC_5p = backbone_neighbors[bC][0]
-			if bC_5p != -1:
-				if [1,1,bC_5p] not in atoms_5to3:
-					atoms_5to3.append([1,-1,bC_5p])
-					edges_5to3.append(bC_5p)
-					bonds_sym.append([0,bC,bC_5p])
-				else:
-					if p.stap_copies > 1 and options[1]:
-						atoms_5to3.append([1,-1,bC_5p+p.n_stap])
-						edges_5to3.append(bC_5p+p.n_stap)
-						bonds_sym.append([0,bC,bC_5p+p.n_stap])
-					else:
-						bonds_5to3.append([0,bC,bC_5p])
-
-			### add central staple 3' side topology
-			bC_3p = backbone_neighbors[bC][1]
-			if bC_3p != -1:
-				if [1,1,bC_3p] not in atoms_5to3:
-					atoms_5to3.append([1,-1,bC_3p])
-					edges_5to3.append(bC_3p)
-					bonds_sym.append([0,bC,bC_3p])
-				else:
-					if p.stap_copies > 1 and options[2]:
-						atoms_5to3.append([1,-1,bC_3p+p.n_stap])
-						edges_5to3.append(bC_3p+p.n_stap)
-						bonds_sym.append([0,bC,bC_3p+p.n_stap])
-					else:
-						bonds_5to3.append([0,bC,bC_3p])
-
-			### add symmetric bonds
-			bonds_5to3 = bonds_5to3 + bonds_sym
-
-			#-------- working 3' to 5' --------#
-
-			### intialize atoms
-			a = bi_3p
-			b = bi
-			c = bi_5p
-			aC = complements[a]
-			bC = complements[b]
-			cC = complements[c]
-
-			### core topology
-			atoms_3to5 = [ [0,int(is_crossover[a]),a], [0,int(is_crossover[b]),b], [0,int(is_crossover[c]),c], [1,1,cC], [1,1,bC], [1,1,aC] ]
-			bonds_3to5 = [ [0,a,b], [0,b,c], [1,a,aC], [1,b,bC], [1,c,cC] ]
-			angls_3to5 = [ [int(is_crossover[b]),a,b,c,1] ]
-			edges_3to5 = [ cC, aC ]
-
-			### add scaffold 3' side topology
-			a_3p = getAssembledNeighbors(a, backbone_neighbors, complements, p)[1]
-			if a_3p != -1:
-				if backbone_neighbors[a][1] != -1 or options[0]:
-					atoms_3to5.append([0,-1,a_3p])
-					bonds_3to5.append([0,a_3p,a])
-					angls_3to5.append([int(is_crossover[a]),a_3p,a,b,0])
-					edges_3to5.append(a_3p)
-
-			### add scaffold 5' side topology
-			c_5p = getAssembledNeighbors(c, backbone_neighbors, complements, p)[0]
-			if c_5p != -1:
-				if backbone_neighbors[c][0] != -1 or options[0]:
-					atoms_3to5.append([0,-1,c_5p])
-					bonds_3to5.append([0,c,c_5p])
-					angls_3to5.append([int(is_crossover[c]),b,c,c_5p,2])
-					edges_3to5.append(c_5p)
-
-			### initialize symmetric bonds
-			bonds_sym = []
-
-			### add central staple 3' side topology
-			bC_3p = backbone_neighbors[bC][1]
-			if bC_3p != -1:
-				if [1,1,bC_3p] not in atoms_3to5:
-					atoms_3to5.append([1,-1,bC_3p])
-					edges_3to5.append(bC_3p)
-					bonds_sym.append([0,bC,bC_3p])
-				else:
-					if p.stap_copies > 1 and options[2]:
-						atoms_3to5.append([1,-1,bC_3p+p.n_stap])
-						edges_3to5.append(bC_3p+p.n_stap)
-						bonds_sym.append([0,bC,bC_3p+p.n_stap])
-					else:
-						bonds_3to5.append([0,bC,bC_3p])
-
-			### add central staple 5' side topology
-			bC_5p = backbone_neighbors[bC][0]
-			if bC_5p != -1:
-				if [1,1,bC_5p] not in atoms_3to5:
-					atoms_3to5.append([1,-1,bC_5p])
-					edges_3to5.append(bC_5p)
-					bonds_sym.append([0,bC,bC_5p])
-				else:
-					if p.stap_copies > 1 and options[1]:
-						atoms_3to5.append([1,-1,bC_5p+p.n_stap])
-						edges_3to5.append(bC_5p+p.n_stap)
-						bonds_sym.append([0,bC,bC_5p+p.n_stap])
-					else:
-						bonds_3to5.append([0,bC,bC_5p])
-
-			### add symmetric bonds
-			bonds_3to5 = bonds_3to5 + bonds_sym
-
-			#-------- add templates to list --------#
-
-			### renumber
-			atoms_5to3,bonds_5to3,angls_5to3,edges_5to3 = renumberAtoms_angleTemplate(atoms_5to3,bonds_5to3,angls_5to3,edges_5to3)
-			atoms_3to5,bonds_3to5,angls_3to5,edges_3to5 = renumberAtoms_angleTemplate(atoms_3to5,bonds_3to5,angls_3to5,edges_3to5)
-
-			### test for symmetry
-			templates = [[a,b,c,d] for a,b,c,d in zip([atoms_5to3,atoms_3to5],[bonds_5to3,bonds_3to5],[angls_5to3,angls_3to5],[edges_5to3,edges_3to5])]
-			templates = removeDuplicateElements(templates)
-			if len(templates) == 1:
-				symmetric = True
-			else:
-				symmetric = False
-
-			### add basic template to list
-			atoms_all.append(atoms_5to3)
-			bonds_all.append(bonds_5to3)
-			angls_all.append(angls_5to3)
-			edges_all.append(edges_5to3)
-			atoms_all.append(atoms_3to5)
-			bonds_all.append(bonds_3to5)
-			angls_all.append(angls_3to5)
-			edges_all.append(edges_3to5)
-
-			### remove duplicates
-			templates = [[a,b,c,d] for a,b,c,d in zip(atoms_all,bonds_all,angls_all,edges_all)]
-			templates = removeDuplicateElements(templates)
-			if not symmetric:
-				templates.pop()
-			atoms_all,bonds_all,angls_all,edges_all = unzip4(templates)
-
-			### for templates with at least two angles
-			if len(angls_5to3) >= 2:
-
-				### turn second angle on
-				atoms_5to3_copy = copy.deepcopy(atoms_5to3)
-				atoms_5to3_copy[angls_5to3[1][4]][1] += 2
-				atoms_all.append(atoms_5to3_copy)
-				bonds_all.append(bonds_5to3)
-				angls_all.append(angls_5to3)
-				edges_all.append(edges_5to3)
-				atoms_3to5_copy = copy.deepcopy(atoms_3to5)
-				atoms_3to5_copy[angls_3to5[1][4]][1] += 2
-				atoms_all.append(atoms_3to5_copy)
-				bonds_all.append(bonds_3to5)
-				angls_all.append(angls_3to5)
-				edges_all.append(edges_3to5)
-
-				### remove duplicates
-				templates = [[a,b,c,d] for a,b,c,d in zip(atoms_all,bonds_all,angls_all,edges_all)]
-				templates = removeDuplicateElements(templates)
-				if not symmetric:
-					templates.pop()
-				atoms_all,bonds_all,angls_all,edges_all = unzip4(templates)
-
-			### for templates with three angles
-			if len(angls_5to3) >= 3:
-
-				### turn just third angle on
-				if not symmetric:
-					atoms_5to3_copy = copy.deepcopy(atoms_5to3)
-					atoms_5to3_copy[angls_5to3[2][4]][1] += 2
-					atoms_all.append(atoms_5to3_copy)
-					bonds_all.append(bonds_5to3)
-					angls_all.append(angls_5to3)
-					edges_all.append(edges_5to3)
-					atoms_3to5_copy = copy.deepcopy(atoms_3to5)
-					atoms_3to5_copy[angls_3to5[2][4]][1] += 2
-					atoms_all.append(atoms_3to5_copy)
-					bonds_all.append(bonds_3to5)
-					angls_all.append(angls_3to5)
-					edges_all.append(edges_3to5)
-
-					### remove duplicates
-					templates = [[a,b,c,d] for a,b,c,d in zip(atoms_all,bonds_all,angls_all,edges_all)]
-					templates = removeDuplicateElements(templates)
-					templates.pop()
-					atoms_all,bonds_all,angls_all,edges_all = unzip4(templates)
-
-				### turn both angles on
-				atoms_5to3_copy = copy.deepcopy(atoms_5to3)
-				atoms_5to3_copy[angls_5to3[1][4]][1] += 2
-				atoms_5to3_copy[angls_5to3[2][4]][1] += 2
-				atoms_all.append(atoms_5to3_copy)
-				bonds_all.append(bonds_5to3)
-				angls_all.append(angls_5to3)
-				edges_all.append(edges_5to3)
-				atoms_3to5_copy = copy.deepcopy(atoms_3to5)
-				atoms_3to5_copy[angls_3to5[1][4]][1] += 2
-				atoms_3to5_copy[angls_3to5[2][4]][1] += 2
-				atoms_all.append(atoms_3to5_copy)
-				bonds_all.append(bonds_3to5)
-				angls_all.append(angls_3to5)
-				edges_all.append(edges_3to5)
-
-				### remove duplicates
-				templates = [[a,b,c,d] for a,b,c,d in zip(atoms_all,bonds_all,angls_all,edges_all)]
-				templates = removeDuplicateElements(templates)
-				if not symmetric:
-					templates.pop()
-				atoms_all,bonds_all,angls_all,edges_all = unzip4(templates)
-
-	#-------- end template loop --------#
+	atoms_all.append(atoms)
+	bonds_all.append(bonds)
+	angls_all.append(angls)
+	edges_all.append(edges)
 
 	### for nice debug output
 	if debug_angle: print()
 
 	### define fragments
-	frags = [ [0], [1], [2], [0,1,2,3,4,5] ]
+	frags = [ [0], [1], [2], [3], [4], [5], [0,1,2] ]
 
 	### loop over templates
 	nreact = len(atoms_all)
@@ -1399,7 +1262,7 @@ def writeReactAngleAct(outReactFold, backbone_neighbors, complements, is_crossov
 			f.write("## Hybridization\n")
 			f.write(f"{natom} equivalences\n")
 			f.write(f"{nedge} edgeIDs\n")
-			f.write(f"5 constraints\n")
+			f.write(f"6 constraints\n")
 
 			f.write(f"\nInitiatorIDs\n\n")
 			f.write("2\n")
@@ -1413,8 +1276,9 @@ def writeReactAngleAct(outReactFold, backbone_neighbors, complements, is_crossov
 			f.write(f"custom \"round(rxnsum(v_varQ,1)) == {atoms[0][1]+1}\"\n")		# ensure left angle type and status
 			f.write(f"custom \"round(rxnsum(v_varQ,2)) == {atoms[1][1]+1}\"\n")		# ensure central angle type and status
 			f.write(f"custom \"round(rxnsum(v_varQ,3)) == {atoms[2][1]+1}\"\n")		# ensure right angle type and status
-			f.write("distance 1 6 0.0 2.0\n")										# ensure hyb status of left complimemts
-			f.write("distance 3 4 0.0 2.0\n")										# ensure hyb status of right complimemts
+			f.write(f"custom \"round(rxnsum(v_varQ,4)) > 1\"\n")					# ensure left scaffold hybridized
+			f.write(f"custom \"round(rxnsum(v_varQ,5)) > 1\"\n")					# ensure central scaffold hybridized
+			f.write(f"custom \"round(rxnsum(v_varQ,6)) > 1\"\n")					# ensure right scaffold hybridized
 
 			f.write("\nEquivalences\n\n")
 			for atomi in range(natom):
@@ -2721,143 +2585,175 @@ def buildDNAfoldModel(cadFile, p):
 
 	### parameters
 	nnt_bead = 8
+	nnt_bead_half = 4
 
 	### parse the caDNAno file
 	scaffold, staples, fiveP_end_scaf, fiveP_ends_stap, nnt_scaf, nnt_stap = parseCaDNAno(cadFile)
-	
+
 	### initial calculations
 	print("Building DNAfold model...")
-	p.n_scaf = nnt_scaf // nnt_bead
-	p.n_stap = nnt_stap // nnt_bead
-	p.n_ori = p.n_scaf + p.n_stap
-	p.nbead = p.n_scaf + p.n_stap*p.stap_copies
-	print("Using " + str(p.n_scaf) + " scaffold beads and " + str(p.n_stap) + " staple beads.")
 
 	### initialze interaction and geometry arrays
-	strands = [0 for i in range(p.n_ori)]
-	backbone_neighbors = [[-1,-1] for i in range(p.n_ori)]
-	complements = [-1 for i in range(p.n_ori)]
-	vstrands = [0 for i in range(p.n_ori)]
-	is_crossover = [False for i in range(p.n_scaf)]
+	strands = []
+	backbone_neighbors = []
+	complements = []
+	vstrands = []
+	is_crossover = []
 
-	### initialize nucleotide and bead indices
-	ni_current = 0
+	### initialize bead index
 	bi_current = 0
 
 	### kick off nucleotide and bead indexing with 5' scaffold end
 	ni_scaffoldArr = find(fiveP_end_scaf[0], fiveP_end_scaf[1], scaffold)
-	scaffold[ni_scaffoldArr].extend([ni_current, bi_current])
-	vstrands[bi_current] = scaffold[ni_scaffoldArr][0]
+	scaffold[ni_scaffoldArr].append(bi_current)
 	vstrand = scaffold[ni_scaffoldArr][0]
 	vstrand_prev = vstrand
+	bi_prev = bi_current
+
+	### create bead
+	strands.append(0)
+	backbone_neighbors.append([-1,-1])
+	complements.append(-1)
+	vstrands.append(vstrand)
+	is_crossover.append(False)
 
 	### error message
-	if scaffold[ni_scaffoldArr][0] % 2 == 0:
-		if scaffold[ni_scaffoldArr][1] % nnt_bead != 0:
-			print(f"Error: Scaffold 5' end not located at multiple-of-8 position (vstrand {vstrand}).\n")
-			sys.exit()
-	elif scaffold[ni_scaffoldArr][1] % nnt_bead != 7:
+	dir_3p = getDir3pScaf(scaffold[ni_scaffoldArr][0])
+	if not isFeatureLegal(ni_scaffoldArr, -dir_3p, nnt_bead_half):
 		print(f"Error: Scaffold 5' end not located at multiple-of-8 position (vstrand {vstrand}).\n")
 		sys.exit()
 
 	### track along scaffold until 3' end eached
 	while scaffold[ni_scaffoldArr][4] != -1:
 		ni_scaffoldArr = find(scaffold[ni_scaffoldArr][4], scaffold[ni_scaffoldArr][5], scaffold)
-
-		### update nucleotide and bead indices
-		ni_current += 1
-		bi_current = ni_current // nnt_bead
-		scaffold[ni_scaffoldArr].extend([ni_current, bi_current])
 		vstrand = scaffold[ni_scaffoldArr][0]
 
-		### store vstrand and backbone bonds for new beads
-		if bi_current > (ni_current-1) // nnt_bead:
+		### check for new bead
+		dir_3p = getDir3pScaf(scaffold[ni_scaffoldArr][0])
+		if isFeatureLegal(ni_scaffoldArr, -dir_3p, nnt_bead):
+			bi_current += 1
+		elif vstrand != vstrand_prev:
+			if isFeatureLegal(ni_scaffoldArr, -dir_3p, nnt_bead_half):
+				bi_current += 1
+			else:
+				print("Error: Illegal scaffold crossover.")
+				sys.exit()
+
+		### update scaffold array with bead index for current nucleotide
+		scaffold[ni_scaffoldArr].append(bi_current)
+
+		### look for new bead
+		if bi_current > bi_prev:
+
+			### create bead
+			strands.append(0)
+			backbone_neighbors.append([-1,-1])
+			complements.append(-1)
+			vstrands.append(vstrand)
+			is_crossover.append(False)
+
+			### add backbone bonds
 			backbone_neighbors[bi_current][0] = bi_current-1
 			backbone_neighbors[bi_current-1][1] = bi_current
-			vstrands[bi_current] = scaffold[ni_scaffoldArr][0]
 
-		### error message
-		elif vstrand != vstrand_prev:
-			print("Error: Scaffold crossover not located at nultiple-of-8 position.\n")
-			sys.exit()
+		bi_prev = bi_current
 		vstrand_prev = vstrand
 
 	### error message
-	if scaffold[ni_scaffoldArr][0] % 2 == 0:
-		if scaffold[ni_scaffoldArr][1] % nnt_bead != 7:
-			print(f"Error: Scaffold 3' end not located at multiple-of-8 position (vstrand {vstrand}).\n")
-			sys.exit()
-	elif scaffold[ni_scaffoldArr][1] % nnt_bead != 0:
+	dir_3p = getDir3pScaf(scaffold[ni_scaffoldArr][0])
+	if not isFeatureLegal(ni_scaffoldArr, dir_3p, nnt_bead_half):
 		print(f"Error: Scaffold 3' end not located at multiple-of-8 position (vstrand {vstrand}).\n")
 		sys.exit()
+
+	### count scaffold beads
+	p.n_scaf = bi_current+1
 
 	### loop over staples
 	nstap = len(fiveP_ends_stap)
 	for sti in range(nstap):
 
-		### new nucleotide and bead incides
-		ni_current += 1
-		bi_current = ni_current // nnt_bead
+		### initialize bead index
+		bi_current += 1
 
 		### pick up nucleotide and bead indexing with 5' staple end
 		ni_staplesArr = find(fiveP_ends_stap[sti][0],fiveP_ends_stap[sti][1], staples)
-		staples[ni_staplesArr].extend([ni_current, bi_current])
-		strands[bi_current] = sti+1
-		vstrands[bi_current] = staples[ni_staplesArr][0]
+		staples[ni_staplesArr].append(bi_current)
 		vstrand = staples[ni_staplesArr][0]
 		vstrand_prev = vstrand
+		bi_prev = bi_current
+
+		### create bead
+		strands.append(sti+1)
+		backbone_neighbors.append([-1,-1])
+		complements.append(-1)
+		vstrands.append(vstrand)
+		is_crossover.append(False)
 
 		### identify paired beads
 		if scaffold[ni_staplesArr][2] != -1 or scaffold[ni_staplesArr][4] != -1:
-			complements[scaffold[ni_staplesArr][7]] = bi_current
-			complements[bi_current] = scaffold[ni_staplesArr][7]
+			complements[scaffold[ni_staplesArr][6]] = bi_current
+			complements[bi_current] = scaffold[ni_staplesArr][6]
 
 		### error message
-		if staples[ni_staplesArr][0] % 2 == 0:
-			if staples[ni_staplesArr][1] % nnt_bead != 7:
-				print(f"Error: Staple 5' end not located at multiple-of-8 position (vstrand {vstrand}).\n")
-				sys.exit()
-		elif staples[ni_staplesArr][1] % nnt_bead != 0:
+		dir_3p = getDir3pStap(scaffold[ni_staplesArr][0])
+		if not isFeatureLegal(ni_staplesArr, -dir_3p, nnt_bead_half):
 			print(f"Error: Staple 5' end not located at multiple-of-8 position (vstrand {vstrand}).\n")
 			sys.exit()
 
 		### track along staple until 3' end eached
 		while staples[ni_staplesArr][4] != -1:
 			ni_staplesArr = find(staples[ni_staplesArr][4], staples[ni_staplesArr][5], staples)
-
-			### update nucleotide and bead indices
-			ni_current += 1
-			bi_current = ni_current // nnt_bead
-			staples[ni_staplesArr].extend([ni_current, bi_current])
 			vstrand = staples[ni_staplesArr][0]
 
-			### store vstrand, strand, and backbone bonds for new beads
-			if bi_current > (ni_current-1) // nnt_bead:
-				strands[bi_current] = sti+1
+			### check for new bead
+			dir_3p = getDir3pStap(staples[ni_staplesArr][0])
+			if isFeatureLegal(ni_staplesArr, -dir_3p, nnt_bead):
+				bi_current += 1
+			elif vstrand != vstrand_prev:
+				if isFeatureLegal(ni_staplesArr, -dir_3p, nnt_bead_half):
+					bi_current += 1
+				else:
+					print("Error: Illegal staple crossover.")
+					sys.exit()
+
+			### update staples array with bead index for current nucleotide
+			staples[ni_staplesArr].append(bi_current)
+
+			### look for new bead
+			if bi_current > bi_prev:
+
+				### create bead
+				strands.append(sti+1)
+				backbone_neighbors.append([-1,-1])
+				complements.append(-1)
+				vstrands.append(vstrand)
+				is_crossover.append(False)
+
+				### add backbone bonds
 				backbone_neighbors[bi_current][0] = bi_current-1
 				backbone_neighbors[bi_current-1][1] = bi_current
-				vstrands[bi_current] = scaffold[ni_staplesArr][0]
+				vstrands.append(vstrand)
 
-				### identify paired beads
+			### identify paired beads
+			if isFeatureLegal(ni_staplesArr, -dir_3p, nnt_bead_half):
 				if scaffold[ni_staplesArr][2] != -1 or scaffold[ni_staplesArr][4] != -1:
-					complements[scaffold[ni_staplesArr][7]] = bi_current
-					complements[bi_current] = scaffold[ni_staplesArr][7]
+					complements[scaffold[ni_staplesArr][6]] = bi_current
+					complements[bi_current] = scaffold[ni_staplesArr][6]
 
-				### error message
-				elif vstrand != vstrand_prev:
-					print(f"Error: Staple crossover not located at nultiple-of-8 position (vstrand {vstrand}).\n")
-					sys.exit()
-				else:
-					vstrand_prev = vstrand
+			bi_prev = bi_current
+			vstrand_prev = vstrand
 
 		### error message
-		if staples[ni_staplesArr][0] % 2 == 0:
-			if staples[ni_staplesArr][1] % nnt_bead != 0:
-				print(f"Error: Staple 3' end not located at multiple-of-8 position (vstrand {vstrand}).\n")
-				sys.exit()
-		elif staples[ni_staplesArr][1] % nnt_bead != 7:
+		dir_3p = getDir3pStap(scaffold[ni_staplesArr][0])
+		if not isFeatureLegal(ni_staplesArr, dir_3p, nnt_bead_half):
 			print(f"Error: Staple 3' end not located at multiple-of-8 position (vstrand {vstrand}).\n")
 			sys.exit()
+
+	### count beads
+	p.n_ori = bi_current+1
+	p.n_stap = p.n_ori - p.n_scaf
+	p.nbead = p.n_scaf + p.n_stap*p.stap_copies
+	print("Using " + str(p.n_scaf) + " scaffold beads and " + str(p.n_stap) + " staple beads.")
 
 	### identify crossovers
 	for bi in range(1, p.n_scaf):
@@ -2967,6 +2863,21 @@ def find(strand, index, list):
 			return i
 	print("Error: Index not found in strand/index list.\n")
 	sys.exit()
+
+
+### get 3p direction for scaffold nucletide
+def getDir3pScaf(vstrand):
+	return 1 - 2*(vstrand % 2)
+
+
+### get 3p direction for staple nucleotide
+def getDir3pStap(vstrand):
+	return 2*(vstrand % 2) - 1
+
+
+### check if feature at given location is compatible with DNAfold
+def isFeatureLegal(ni, dir_feature, nnt_bead):
+	return (2*ni+dir_feature+1)%(2*nnt_bead) == 0
 
 
 ### adjust for scaffold cut location

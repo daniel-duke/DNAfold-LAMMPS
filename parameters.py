@@ -125,7 +125,7 @@ class parameters:
 			f.write(f"U_hyb [kcal]      {self.U_hyb/6.96:0.2f}\n\n")
 			
 			f.write("## Random Seeds\n")
-			f.write(f"rseeds            {ars.compressSeqArr(rseeds)}\n")
+			f.write(f"rseed             {ars.compressSeqArr(rseeds)}\n")
 			if rseed_mis is None:
 				f.write(f"rseed_mis         {ars.compressSeqArr(rseeds)}")
 			else:

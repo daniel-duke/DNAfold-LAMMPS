@@ -2,6 +2,8 @@ import armament as ars
 import numpy as np
 import matplotlib.pyplot as plt
 from scipy.stats import gaussian_kde
+from scipy.stats import norm
+from scipy.stats import lognorm
 from scipy.special import gammaln
 import shutil
 import pickle
@@ -344,11 +346,13 @@ def writeGeo(geoFile, dbox3, r, molecules='auto', types='auto', bonds=None, angl
 	  # values it is given).
 	# bonds: nbond x 3 (bond type, atom 1, atom2) numpy array
 	# angles: nangle x 4 (angle type, atom 1, atom2, atom 3) numpy array
-
-	### count atoms
+	
+	### count objects
 	natom = len(r)
+	nbond = len(bonds) if bonds is not None else 0
+	nangle = len(angles) if angles is not None else 0
 
-	### interpret input
+	### interpret required data
 	if ars.isnumber(dbox3):
 		dbox3 = np.ones(3)*dbox3
 	elif not ars.isarray(dbox3) or len(dbox3) != 3:
@@ -358,10 +362,6 @@ def writeGeo(geoFile, dbox3, r, molecules='auto', types='auto', bonds=None, angl
 		molecules = np.zeros(natom, dtype=int)
 	if isinstance(types, str) and types == 'auto':
 		types = np.ones(natom, dtype=int)
-	if bonds is None:
-		bonds = np.zeros((0,3), dtype=int)
-	if angles is None:
-		angles = np.zeros((0,4), dtype=int)
 
 	### inerpret charges
 	if charges is None:
@@ -369,10 +369,8 @@ def writeGeo(geoFile, dbox3, r, molecules='auto', types='auto', bonds=None, angl
 	elif isinstance(charges, str) and charges == 'auto':
 		includeCharge = True
 		charges = np.zeros(natom, dtype=int)
-		len_charge = 1
 	elif ars.isarray(charges) and len(charges) == natom:
 		includeCharge = True
-		len_charge = len(str(int(max(charges))))
 	else:
 		print("Flag: Not writing geometry file - charges must be 'auto' or natom-element array.")
 		return
@@ -382,41 +380,32 @@ def writeGeo(geoFile, dbox3, r, molecules='auto', types='auto', bonds=None, angl
 		includeExtra = False
 	elif ars.isarray(extras) and len(extras) == natom:
 		includeExtra = True
-		extras = np.array(extras)
-		if len(extras.shape) == 1:
-			extras = extras.reshape(-1,1)
-		nextra = extras.shape[1]
-		len_extra = [None]*nextra
-		for i in range(nextra):
-			len_extra[i] = len(str(int(max(extras[:,i]))))
 	else:
-		print("Flag: Not writing geometry file - if given, extras must array with natom elements in the first dimension.")
+		print("Flag: Not writing geometry file - extras must be array with natom elements in the first dimension.")
 		return
 
-	### count objects
-	nmolecule = int(max(molecules))
-	nbond = len(bonds)
-	nangle = len(angles)
+	### numpify data
+	r = np.asarray(r)
+	molecules = np.asarray(molecules)
+	types = np.asarray(types)
+	bonds = np.asarray(bonds)
+	angles = np.asarray(angles)
+	charges = np.asarray(charges)
+	extras = np.asarray(extras)
 
-	### interpret input
+	### interpret object counts
 	if isinstance(natomType, str) and natomType == 'auto':
 		natomType = int(max(types))
 	elif not ars.isinteger(natomType):
 		print("Flag: Not writing geometry file - natomType must be 'auto' or integer.")
 		return
-	if isinstance(nbondType, str) and nbondType == 'auto':
-		if nbond > 0:
-			nbondType = int(max(bonds[:,0]))
-		else:
-			nbondType = 0
+	if isinstance(nbondType, str) and nbondType == 'auto':\
+		nbondType = int(max(bonds[:,0])) if nbond else 0
 	elif not ars.isinteger(nbondType):
 		print("Flag: Not writing geometry file - nbondType must be 'auto' or integer.")
 		return
 	if isinstance(nangleType, str) and nangleType == 'auto':
-		if nangle > 0:
-			nangleType = int(max(angles[:,0]))
-		else:
-			nangleType = 0
+		nangleType = int(max(angles[:,0])) if nangle else 0
 	elif not ars.isinteger(nangleType):
 		print("Flag: Not writing geometry file - nangleType must be 'auto' or integer.")
 		return
@@ -428,17 +417,51 @@ def writeGeo(geoFile, dbox3, r, molecules='auto', types='auto', bonds=None, angl
 		print("Flag: Not writing geometry file - masses must be 'auto' or natomType-element array.")
 		return
 
+	### process extras
+	if includeExtra:
+		if len(extras.shape) == 1:
+			extras = extras.reshape(-1,1)
+		nextra = extras.shape[1]
+		if ars.isinteger(e_precision):
+			e_precision = [e_precision]*nextra
+		elif not ars.isarray(e_precision) or len(e_precision) != nextra:
+			print("Flag: Not writing geometry file - extra precision must be integer or nextra-element array.")
+			return
+
 	### count digits
 	len_natom = len(str(natom))
 	len_nbond = len(str(nbond))
 	len_nangle = len(str(nangle))
 	len_nobject = max([len_natom,len_nbond,len_nangle])
-	len_nmolecule = len(str(nmolecule))
+	len_nmolecule = len(str(int(max(molecules))))
 	len_natomType = len(str(natomType))
 	len_nbondType = len(str(nbondType))
 	len_nangleType = len(str(nangleType))
 	len_nobjectType = max([len_natomType,len_nbondType,len_nangleType])
 	len_dbox3 = len(str(int(max(dbox3)/2)))
+
+	### determine space for position data
+	len_x = 1+len_dbox3
+	if x_precision > 0:
+		len_x += 1+x_precision
+
+	### determine space for charge data
+	if includeCharge:
+		len_q = len(str(int(max(abs(charges)))))
+		if min(charges) < 0:
+			len_q += 1
+		if q_precision > 0:
+			len_q += 1+q_precision
+
+	### determine space for extra data
+	if includeExtra:
+		len_e = [None]*nextra
+		for i in range(nextra):
+			len_e[i] = len(str(int(max(abs(extras[:,i])))))
+			if min(extras[:,i]) < 0:
+				len_e[i] += 1
+			if e_precision[i] > 0:
+				len_e[i] += 1+e_precision[i]
 
 	### write to file
 	with open(geoFile, 'w') as f:
@@ -458,9 +481,9 @@ def writeGeo(geoFile, dbox3, r, molecules='auto', types='auto', bonds=None, angl
 			f.write(f"\t{nangleType:<{len_nobjectType}} angle types\n")
 
 		f.write("\n## Simulation Box\n")
-		f.write(f"\t{-dbox3[0]/2:>{len_dbox3+x_precision+2}.{x_precision}f} {dbox3[0]/2:>{len_dbox3+x_precision+1}.{x_precision}f} xlo xhi\n")
-		f.write(f"\t{-dbox3[1]/2:>{len_dbox3+x_precision+2}.{x_precision}f} {dbox3[1]/2:>{len_dbox3+x_precision+1}.{x_precision}f} ylo yhi\n")
-		f.write(f"\t{-dbox3[2]/2:>{len_dbox3+x_precision+2}.{x_precision}f} {dbox3[2]/2:>{len_dbox3+x_precision+1}.{x_precision}f} zlo zhi\n")
+		f.write(f"\t{-dbox3[0]/2:>{len_x}.{x_precision}f} {dbox3[0]/2:>{len_x-1}.{x_precision}f} xlo xhi\n")
+		f.write(f"\t{-dbox3[1]/2:>{len_x}.{x_precision}f} {dbox3[1]/2:>{len_x-1}.{x_precision}f} ylo yhi\n")
+		f.write(f"\t{-dbox3[2]/2:>{len_x}.{x_precision}f} {dbox3[2]/2:>{len_x-1}.{x_precision}f} zlo zhi\n")
 
 		f.write("\nMasses\n\n")
 		for i in range(natomType):
@@ -472,10 +495,10 @@ def writeGeo(geoFile, dbox3, r, molecules='auto', types='auto', bonds=None, angl
 					f" {int(molecules[i]):<{len_nmolecule}}" + \
 					f" {int(types[i]):<{len_natomType}}")
 			if includeCharge:
-				f.write(f" {charges[i]:>{len_charge+q_precision+1}.{q_precision}f}") 
-			f.write(f"  {r[i,0]:>{len_dbox3+x_precision+2}.{x_precision}f}" + \
-					 f" {r[i,1]:>{len_dbox3+x_precision+2}.{x_precision}f}" + \
-					 f" {r[i,2]:>{len_dbox3+x_precision+2}.{x_precision}f}\n")
+				f.write(f" {charges[i]:>{len_q}.{q_precision}f}") 
+			f.write(f" {r[i,0]:>{len_x}.{x_precision}f}" + \
+					f" {r[i,1]:>{len_x}.{x_precision}f}" + \
+					f" {r[i,2]:>{len_x}.{x_precision}f}\n")
 
 		if nbond:
 			f.write("\nBonds\n\n")
@@ -499,7 +522,7 @@ def writeGeo(geoFile, dbox3, r, molecules='auto', types='auto', bonds=None, angl
 			for i in range(natom):
 				f.write(f"\t{i+1:<{len_natom}}")
 				for j in range(nextra):
-					f.write(f" {extras[i][j]:>{len_extra[j]+e_precision+2}.{e_precision}f}")
+					f.write(f" {extras[i][j]:>{len_e[j]}.{e_precision[j]}f}")
 				f.write("\n")
 
 
@@ -572,7 +595,9 @@ def magicPlot(pubReady=False):
 		'xtick.labelsize'	: 14,
 		'ytick.labelsize'	: 14,
 		'axes.labelsize'	: 14,
-		'axes.titlesize'	: 16
+		'axes.titlesize'	: 16,
+		'axes.axisbelow'	: True,
+		'grid.color'		: (0.5, 0.5, 0.5, 0.3)
 	}
 	plt.rcParams.update(params)
 
@@ -587,7 +612,9 @@ def magicPlot(pubReady=False):
 		'xtick.labelsize'	: 20,
 		'ytick.labelsize'	: 20,
 		'axes.labelsize'	: 20,
-		'axes.titlesize'	: 24
+		'axes.titlesize'	: 24,
+		'axes.axisbelow'	: True,
+		'grid.color'		: (0.5, 0.5, 0.5, 0.3)
 	}
 
 	if not pubReady:
@@ -597,20 +624,36 @@ def magicPlot(pubReady=False):
 
 
 ### plot a nice histogram
-def plotHist(A, Alabel=None, title=None, figLabel="Hist", nbin='auto', Alim_bin='auto', Alim_plot='auto', Ylabel='auto', useDensity=False, rng=np.random, **kwargs):
-
-	### to do
-	# add error bars for bins (both sqrt(n) option and bootstrap option)
+def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin='auto', Alim_plot='auto', Ylabel='auto', useDensity=False, rng=np.random, **kwargs):
 
 	### additional keyword args
 	weights			= None		if 'weights' not in kwargs else kwargs['weights']
+	assumeIID		= False		if 'assumeIID' not in kwargs else kwargs['assumeIID']
 	plotBins		= True		if 'plotBins' not in kwargs else kwargs['plotBins']
+	plotSteps		= False		if 'plotSteps' not in kwargs else kwargs['plotSteps']
 	plotLine		= False		if 'plotLine' not in kwargs else kwargs['plotLine']
 	plotGauss		= False		if 'plotGauss' not in kwargs else kwargs['plotGauss']
-	plotGaussErr	= False		if 'plotGaussErr' not in kwargs else kwargs['plotGaussErr']
+	plotNorm		= False		if 'plotNorm' not in kwargs else kwargs['plotNorm']
+	plotLogNorm		= False		if 'plotLogNorm' not in kwargs else kwargs['plotLogNorm']
 	color			= None		if 'color' not in kwargs else kwargs['color']
+	edgecolor		= 'auto'	if 'edgecolor' not in kwargs else kwargs['edgecolor']
 	alpha			= 0.6		if 'alpha' not in kwargs else kwargs['alpha']
+	edgealpha		= 1			if 'edgealpha' not in kwargs else kwargs['edgealpha']
+	solidify		= False		if 'solidify' not in kwargs else kwargs['solidify']
 	label			= None		if 'label' not in kwargs else kwargs['label']
+	gauss_label		= 'auto'	if 'gauss_label' not in kwargs else kwargs['gauss_label']
+	gauss_color		= 'match'	if 'gauss_color' not in kwargs else kwargs['gauss_color']
+	norm_label		= 'auto'	if 'norm_label' not in kwargs else kwargs['norm_label']
+	norm_color		= 'match'	if 'norm_color' not in kwargs else kwargs['norm_color']
+	logNorm_label	= 'auto'	if 'logNorm_label' not in kwargs else kwargs['logNorm_label']
+	logNorm_color	= 'match'	if 'logNorm_color' not in kwargs else kwargs['logNorm_color']
+	plotErrSR		= False		if 'plotErrSR' not in kwargs else kwargs['plotErrSR']
+	plotErrBS		= False		if 'plotErrBS' not in kwargs else kwargs['plotErrBS']
+	plotGaussErr	= False		if 'plotGaussErr' not in kwargs else kwargs['plotGaussErr']
+	plotNormErr		= False		if 'plotNormErr' not in kwargs else kwargs['plotNormErr']
+	plotLogNormErr	= False		if 'plotLogNormErr' not in kwargs else kwargs['plotLogNormErr']
+	sigma_ci		= 1			if 'sigma_ci' not in kwargs else kwargs['sigma_ci']
+	ecolor			= 'auto'	if 'ecolor' not in kwargs else kwargs['ecolor']
 	plotAvg			= False		if 'plotAvg' not in kwargs else kwargs['plotAvg']
 	plotMed			= False		if 'plotMed' not in kwargs else kwargs['plotMed']
 	plotStd			= False		if 'plotStd' not in kwargs else kwargs['plotStd']
@@ -620,16 +663,39 @@ def plotHist(A, Alabel=None, title=None, figLabel="Hist", nbin='auto', Alim_bin=
 	med_color		= 'red'		if 'med_color' not in kwargs else kwargs['med_color']
 	std_label		= 'auto'	if 'std_label' not in kwargs else kwargs['std_label']
 	std_color		= 'red'		if 'std_color' not in kwargs else kwargs['std_color']
+	ax				= None		if 'ax' not in kwargs else kwargs['ax']
+	hush			= False		if 'hush' not in kwargs else kwargs['hush']
 
-	### ensure valid plot type combination
-	if not plotBins and not plotLine and not plotGauss:
-		print("Flag: Skipping histogram plot - at least one plot type (bins, line, gauss) must be true.")
-		return
-	if plotLine and plotGauss:
-		print("Flag: Skipping histogram plot - cannot plot both line and gauss.")
-		return
+	### determine whether plotting raw data
+	plotData = plotBins or plotSteps or plotLine
 
-	### interpret binning input
+	### ensure valid input
+	if not (plotBins or plotSteps or plotLine or plotGauss or plotNorm or plotLogNorm):
+		print("Flag: Skipping histogram plot - at least one plot type (bins, steps, line, gauss, normal, log normal) must be true.")
+		return
+	if weights is not None and any(weights<0):
+		print("Warning: Skipping histogram plot - weights must be non-negative.")
+		return
+	if sigma_ci <= 0:
+		print("Flag: Skipping histogram plot - confidence interval sigma must be positive.")
+		return
+	if (plotErrSR or plotErrBS) and not plotData:
+		print("Flag: Removing histogram error bars - at least one data plot (bins, steps, line) must be true to plot error bars.")
+		plotErrSR, plotErrBS = False, False
+	if plotLogNorm and any(A<=0):
+		print("Flag: Removing histogram log normal fit - data must be positive.")
+		plotLogNorm = False
+	if plotGaussErr and not plotGauss:
+		print("Flag: Removing histogram Gaussian KDE error bars - cannot plot error bars without plotting fit.")
+		plotGaussErr = False
+	if plotNormErr and not plotNorm:
+		print("Flag: Removing histogram normal fit error bars - cannot plot error bars without plotting fit.")
+		plotNormErr = False
+	if plotLogNormErr and not plotLogNorm:
+		print("Flag: Removing histogram log normal error bars - cannot plot error bars without plotting fit.")
+		plotLogNormErr = False
+
+	### interpret input
 	if isinstance(nbin, str) and nbin == 'auto':
 		nbin = ars.optbins(A, 50)
 	elif not ars.isinteger(nbin):
@@ -650,6 +716,61 @@ def plotHist(A, Alabel=None, title=None, figLabel="Hist", nbin='auto', Alim_bin=
 		if Alim_plot is not None:
 			print("Flag: Skipping histogram plot - variable limits must be None, 'auto', or 2-element array.")
 			return
+	if isinstance(edgecolor, str) and edgecolor == 'auto':
+		edgecolor = 'black'
+		if plotSteps or plotLine or plotGauss or plotNorm or plotLogNorm:
+			edgecolor = None
+	if isinstance(ecolor, str) and ecolor == 'auto':
+		ecolor = edgecolor if edgecolor is not None else color
+	if ax is not None:
+		if figLabel != 'auto' and figLabel is not None:
+			print("Flag: Unused figure label input.")
+			figLabel = None
+	elif figLabel == 'auto':
+		figLabel = "Hist"
+
+	### check for unused labels
+	if not plotGauss:
+		if not (gauss_label is None or gauss_label == 'auto'):
+			print("Flag: Unused label input for Gaussian KDE.")
+		gauss_label = None
+	if not plotNorm:
+		if not (norm_label is None or norm_label == 'auto'):
+			print("Flag: Unused label input for normal fit.")
+		norm_label = None
+	if not plotLogNorm:
+		if not (logNorm_label is None or logNorm_label == 'auto'):
+			print("Flag: Unused label input for log normal fit.")
+		logNorm_label = None
+	if not plotAvg:
+		if not (avg_label is None or avg_label == 'auto'):
+			print("Flag: Unused label input for average line.")
+		avg_label = None
+	if not plotMed:
+		if not (med_label is None or med_label == 'auto'):
+			print("Flag: Unused label input for median line.")
+		med_label = None
+	if not plotStd:
+		if not (std_label is None or std_label == 'auto'):
+			print("Flag: Unused label input for standard deviation lines.")
+		std_label = None
+
+	### interpret fit labels
+	if gauss_label == 'auto':
+		if label is not None:
+			gauss_label = None if plotData else 'match'
+		else:
+			gauss_label = "Gaussian KDE" if plotData else None
+	if norm_label == 'auto':
+		if label is not None:
+			norm_label = None if plotData else 'match'
+		else:
+			norm_label = "Normal Fit" if plotData else None
+	if logNorm_label == 'auto':
+		if label is not None:
+			logNorm_label = None if plotData else 'match'
+		else:
+			logNorm_label = "Log Normal Fit" if plotData else None
 
 	### interpret line labels
 	if avg_label == 'auto':
@@ -665,6 +786,32 @@ def plotHist(A, Alabel=None, title=None, figLabel="Hist", nbin='auto', Alim_bin=
 	elif std_label is not None:
 		std_label = "$\\sigma_{\\textrm{" + f"{std_label}" + "}}$"
 
+	### determine whether plotting legend
+	legend = False
+	if label or gauss_label or norm_label or logNorm_label or avg_label or med_label or std_label:
+		legend = True
+
+	### numpify data
+	A = np.asarray(A)
+	if weights is not None:
+		weights = np.asarray(weights)
+	N = len(A)
+
+	### calculate histogram
+	heights, edges = np.histogram(A, nbin, weights=weights, range=Alim_bin)
+	centers = edges[:len(edges)-1] + 1/2*(edges[1]-edges[0])
+	width_bin = (Alim_bin[1]-Alim_bin[0])/nbin
+
+	### determine how much of the data is plotted
+	area_plot = sum(heights)*width_bin
+	if weights is not None:
+		area_full = sum(weights)*width_bin
+	else:
+		area_full = N*width_bin
+
+	### determine density scaling
+	scale = area_plot if useDensity else 1
+
 	### calculate statistics
 	if plotAvg or plotStd:
 		avg = np.mean(A)
@@ -673,61 +820,179 @@ def plotHist(A, Alabel=None, title=None, figLabel="Hist", nbin='auto', Alim_bin=
 	if plotStd:
 		std = np.std(A)
 
-	### plot histogram bins
-	plt.figure(figLabel)
+	### assume weighted data is uncorrelated
+	if weights is not None:
+		assumeIID = True
+
+	### calculate number of independent data points
+	if plotErrSR or plotErrBS or plotGaussErr or plotNormErr or plotLogNormErr:
+		if assumeIID:
+			tau_int = 1
+		else:
+			tau_int = 1 + 2*ars.calcCorrTime(A)
+			if not hush and tau_int > 1:
+				print(f"Using integrated correlation time estimate {tau_int:0.2f} for error bars.")
+
+	### fit parameters
+	npoint_fit = 100
+	nbootstrap = 1000
+	percentile_lower = norm.cdf(-sigma_ci)*100
+	percentile_upper = norm.cdf(sigma_ci)*100
+
+	### initialize figure
+	if ax is not None:
+		plt.sca(ax)
+	else:
+		plt.figure(figLabel)
+
+	### initialize label flag
+	isDataLabeled = True if label is None else False
+
+	### plot solid bin background
+	if (plotBins or plotSteps) and solidify:
+		plt.bar(centers, heights/scale, width_bin, color='white')
+
+	### plot data as bins
 	if plotBins:
-		patches = plt.hist(A, nbin, weights=weights, range=Alim_bin, density=useDensity, color=color, alpha=alpha)[2]
-		if not plotLine and not plotGauss:
-			plt.hist(A, nbin, weights=weights, range=Alim_bin, density=useDensity, facecolor='none', edgecolor='black')
-		if label is not None:
-			patches[0].set_label(label)
-		color = patches[0].get_facecolor()
+		bars = plt.bar(centers, heights/scale, width_bin, color=color, alpha=alpha)
+		plt.bar(centers, heights/scale, width_bin, facecolor='none', edgecolor=edgecolor, alpha=edgealpha)
+		color = bars[0].get_facecolor()[:3]
+		if not isDataLabeled:
+			bars[0].set_label(label)
+			isDataLabeled = True
 
-	### plot histogram as line
+	### plot data as steps
+	if plotSteps:
+		bars = plt.hist(A, nbin, weights=weights, range=Alim_bin, color=color, linewidth=2, histtype='step')[2]
+		color = bars[0].get_edgecolor()[:3]
+		if not isDataLabeled:
+			bars[0].set_label(label)
+			isDataLabeled = True
+
+	### plot data as line
 	if plotLine:
-		heights, edges = np.histogram(A, nbin, weights=weights, range=Alim_bin, density=useDensity)
-		edges = edges[:len(edges)-1] + 1/2*(edges[1]-edges[0])
-		curve = plt.plot(edges, heights, color=color, linewidth=2, alpha=1)[0]
-		if not plotBins:
-			color = curve.get_color()
-			if label is not None:
-				curve.set_label(label)
+		line = plt.plot(centers, heights, color=color, linewidth=2)[0]
+		color = line.get_color()[:3]
+		if not isDataLabeled:
+			line.set_label(label)
+			isDataLabeled = True
 
-	### plot histogram as gaussian kernel-density estimate
+	### square root error bars on data
+	if plotErrSR:
+		Y_err = np.sqrt(tau_int*heights)
+		plt.errorbar(centers, heights/scale, Y_err/scale, fmt='none', linewidth=1, color=ecolor, alpha=alpha)
+
+	### bootstrap error bars on data
+	if plotErrBS:
+		boot = np.zeros((nbootstrap, nbin))
+		probs = weights / np.sum(weights) if weights is not None else None
+		for b in range(nbootstrap):
+			idxs = rng.choice(N, size=N, replace=True, p=probs)
+			boot[b] = np.histogram(A[idxs], nbin, range=Alim_bin)[0]
+		heights_lower = np.percentile(boot, percentile_lower, axis=0)
+		heights_upper = np.percentile(boot, percentile_upper, axis=0)
+		heights_err = np.vstack((heights-heights_lower, heights_upper-heights))
+		heights_err *= np.sqrt(tau_int)
+		plt.errorbar(centers, heights/scale, heights_err/scale, fmt='none', linewidth=1, color=ecolor, alpha=alpha)
+
+	### gaussian kernel-density estimate
 	if plotGauss:
-		npoint_gauss = 100
-		X = np.linspace(Alim_bin[0], Alim_bin[1], npoint_gauss)
-		Y = gaussian_kde(A, weights=weights)(X)
-		if not useDensity:
-			dA_bin = (Alim_bin[1]-Alim_bin[0])/nbin
-			Y *= len(A)*dA_bin
-		curve = plt.plot(X, Y, color=color, linewidth=2, alpha=1)[0]
-		if not plotBins:
-			color_data = curve.get_color()
-			if label is not None:
+		X = np.linspace(Alim_bin[0], Alim_bin[1], npoint_fit)
+		Y = gaussian_kde(A, weights=weights)(X)*area_full
+		curve = plt.plot(X, Y/scale, color=color, linewidth=2)[0]
+		color = curve.get_color()[:3]
+		if gauss_color != 'match':
+			curve.set_color(gauss_color)
+		if gauss_label == 'match':
+			if not isDataLabeled:
 				curve.set_label(label)
+				isDataLabeled = True
+		elif gauss_label is not None:
+			curve.set_label(gauss_label)
 
-		### plot gaussian KDE fit error
+		### gaussian KDE error
 		if plotGaussErr:
-			nbootstrap = 100
-			boot = np.zeros((nbootstrap, npoint_gauss))
-			if weights is None:
-				weights = np.ones(len(A))
-			probs = weights / np.sum(weights)
+			boot = np.zeros((nbootstrap, npoint_fit))
+			probs = weights / np.sum(weights) if weights is not None else None
 			for b in range(nbootstrap):
-				idxs = rng.choice(len(A), size=len(A), replace=True, p=probs)
-				boot[b] = gaussian_kde(A[idxs], weights=weights[idxs])(X)
-			Y_lower = np.percentile(boot, 5, axis=0)
-			Y_upper = np.percentile(boot, 95, axis=0)
-			if not useDensity:
-				dA_bin = (Alim_bin[1]-Alim_bin[0])/nbin
-				Y_lower *= len(A)*dA_bin
-				Y_upper *= len(A)*dA_bin
-			plt.fill_between(X, Y_lower, Y_upper, color=color, alpha=0.2, linewidth=0)
+				idxs = rng.choice(N, size=N, replace=True, p=probs)
+				boot[b] = gaussian_kde(A[idxs])(X)*area_full
+			Y_lower = np.percentile(boot, percentile_lower, axis=0)
+			Y_upper = np.percentile(boot, percentile_upper, axis=0)
+			Y_lower = Y - (Y-Y_lower)*np.sqrt(tau_int)
+			Y_upper = Y + (Y_upper-Y)*np.sqrt(tau_int)
+			patch = plt.fill_between(X, Y_lower/scale, Y_upper/scale, color=color, alpha=0.2, linewidth=0)
+			if gauss_color != 'match':
+				patch.set_color(gauss_color)
 
-	### plot average line
+	### normal fit
+	if plotNorm:
+		mu, sigma = ars.calcNormStats(A, weights)
+		X = np.linspace(Alim_bin[0], Alim_bin[1], npoint_fit)
+		Y = norm.pdf(X, loc=mu, scale=sigma)*area_full
+		curve = plt.plot(X, Y/scale, color=color, linewidth=2)[0]
+		color = curve.get_color()[:3]
+		if norm_color != 'match':
+			curve.set_color(norm_color)
+		if norm_label == 'match':
+			if not isDataLabeled:
+				curve.set_label(label)
+				isDataLabeled = True
+		elif norm_label is not None:
+			curve.set_label(norm_label)
+
+		### normal fit error
+		if plotNormErr:
+			probs = weights / np.sum(weights) if weights is not None else None
+			boot = np.zeros((nbootstrap, npoint_fit))
+			for b in range(nbootstrap):
+				idxs = rng.choice(N, size=N, replace=True, p=probs)
+				mu, sigma = ars.calcNormStats(A[idxs])
+				boot[b] = norm.pdf(X, loc=mu, scale=sigma)*area_full
+			Y_lower = np.percentile(boot, percentile_lower, axis=0)
+			Y_upper = np.percentile(boot, percentile_upper, axis=0)
+			Y_lower = Y - (Y-Y_lower)*np.sqrt(tau_int)
+			Y_upper = Y + (Y_upper-Y)*np.sqrt(tau_int)
+			patch = plt.fill_between(X, Y_lower/scale, Y_upper/scale, color=color, alpha=0.2, linewidth=0)
+			if norm_color != 'match':
+				patch.set_color(norm_color)
+
+	### log normal fit
+	if plotLogNorm:
+		logA = np.log(A)
+		mu, sigma = ars.calcNormStats(logA, weights)
+		X = np.linspace(Alim_bin[0], Alim_bin[1], npoint_fit)
+		Y = lognorm.pdf(X, s=sigma, scale=np.exp(mu))*area_full
+		curve = plt.plot(X, Y/scale, color=color, linewidth=2)[0]
+		color = curve.get_color()[:3]
+		if logNorm_color != 'match':
+			curve.set_color(logNorm_color)
+		if logNorm_label == 'match':
+			if not isDataLabeled:
+				curve.set_label(label)
+				isDataLabeled = True
+		elif logNorm_label is not None:
+			curve.set_label(logNorm_label)
+
+		### log normal fit error
+		if plotLogNormErr:
+			probs = weights / np.sum(weights) if weights is not None else None
+			boot = np.zeros((nbootstrap, npoint_fit))
+			for b in range(nbootstrap):
+				idxs = rng.choice(N, size=N, replace=True, p=probs)
+				mu, sigma = ars.calcNormStats(logA[idxs])
+				boot[b] = lognorm.pdf(X, s=sigma, scale=np.exp(mu))*area_full
+			Y_lower = np.percentile(boot, percentile_lower, axis=0)
+			Y_upper = np.percentile(boot, percentile_upper, axis=0)
+			Y_lower = Y - (Y-Y_lower)*np.sqrt(tau_int)
+			Y_upper = Y + (Y_upper-Y)*np.sqrt(tau_int)
+			patch = plt.fill_between(X, Y_lower/scale, Y_upper/scale, color=color, alpha=0.2, linewidth=0)
+			if logNorm_color != 'match':
+				patch.set_color(logNorm_color)
+
+	### average line
 	if plotAvg:
-		line = plt.axvline(avg, linestyle='--', linewidth=2, alpha=1)
+		line = plt.axvline(avg, linestyle='--', linewidth=2)
 		if avg_color == 'match':
 			line.set_color(color)
 		else:
@@ -735,9 +1000,9 @@ def plotHist(A, Alabel=None, title=None, figLabel="Hist", nbin='auto', Alim_bin=
 		if avg_label is not None:
 			line.set_label(f"{avg_label} = {avg:0.2f}")
 
-	### plot median line
+	### median line
 	if plotMed:
-		line = plt.axvline(med, linestyle='-.', linewidth=2, alpha=1)
+		line = plt.axvline(med, linestyle='-.', linewidth=2)
 		if med_color == 'match':
 			line.set_color(color)
 		else:
@@ -745,14 +1010,14 @@ def plotHist(A, Alabel=None, title=None, figLabel="Hist", nbin='auto', Alim_bin=
 		if med_label is not None:
 			line.set_label(f"{med_label} = {med:0.2f}")
 
-	### plot standard deviation lines
+	### standard deviation lines
 	if plotStd:
-		line = plt.axvline(avg+std, linestyle=':', linewidth=2, alpha=1)
+		line = plt.axvline(avg+std, linestyle=':', linewidth=2)
 		if std_color == 'match':
 			line.set_color(color)
 		else:
 			line.set_color(std_color)
-		line = plt.axvline(avg-std, linestyle=':', linewidth=2, alpha=1)
+		line = plt.axvline(avg-std, linestyle=':', linewidth=2)
 		if std_color == 'match':
 			line.set_color(color)
 		else:
@@ -775,7 +1040,7 @@ def plotHist(A, Alabel=None, title=None, figLabel="Hist", nbin='auto', Alim_bin=
 		plt.ylabel(Ylabel)
 	if title is not None:
 		plt.title(title)
-	if label or (plotAvg and avg_label is not None) or (plotMed and med_label is not None) or (plotStd and std_label is not None):
+	if legend:
 		plt.legend()
 
 
@@ -1065,10 +1330,16 @@ def createEmptyFold(newFold):
 
 ### render sequential array compactly
 def compressSeqArr(A):
-	if all(A[i]+1 == A[i+1] for i in range(len(A)-1)):
-		return f"[ {A[0]} ... {A[-1]} ]"
-	else:
+	if not ars.isarray(A):
 		return str(A)
+	elif len(A) == 1:
+		return str(A[0])
+	elif len(A) == 2:
+		return f"[{A[0]} {A[1]}]"
+	elif all(A[i]+1 == A[i+1] for i in range(len(A)-1)):
+		return f"[{A[0]} ... {A[-1]}]"
+	else:
+		return str(np.asarray(A))
 
 
 ### test if variable is numeric (both float and integer count)
@@ -1082,21 +1353,70 @@ def isnumber(x):
 
 ### test if variable is an integer (both python int and numpy int count)
 def isinteger(x):
-	if isinstance(x, int):
+	if isinstance(x, int) or isinstance(x, np.int64):
 		return True
-	elif isinstance(x, np.int64):
-		return True
-	else:
-		return False
+	return False
 
 
 ### check if variable is an array (both list and numpy array count)
 def isarray(x):
-	if isinstance(x, list):
+	if isinstance(x, list) or isinstance(x, np.ndarray):
 		return True
-	elif isinstance(x, np.ndarray):
-		return True
+	return False
+
+
+### calculate correlation time
+def calcCorrTime(A, hush=False):
+	acf = ars.calcAutocorr(A)
+
+	### Sokal window method
+	M = 5
+	tau = None
+	tau_cumsum = np.cumsum(acf[1:])	
+	for i, tau_est in enumerate(tau_cumsum):
+		if i + 1 >= M * tau_est:
+			tau = tau_est
+			break
+
+	### check for unconverged correlation
+	if tau == None:
+		print("Error: Correlation time estimate did not converge.")
+		sys.exit()
+
+	### check for uncorrelated data
+	if tau < 1:
+		tau = 0
+
+	### check for poor estimate
+	tau_int = 1+2*tau
+	if not hush and len(A) < 50*tau_int:
+		print("Warning: Correlation time estimate could be inaccurate.")
+	
+	### result
+	return tau
+
+
+### calculate weighted standard deviation
+def calcNormStats(A, weights=None):
+	if weights is None:
+		return np.mean(A), np.std(A)
 	else:
-		return False
+		sumw = np.sum(weights)
+		mu = np.sum(weights*A)/sumw
+		sigma = np.sqrt(np.sum(weights*(A-mu)**2)/sumw)
+		return mu, sigma
+
+
+### calculate autocorrelation function (fast but unintuitive)
+def calcAutocorr(A):
+	N = len(A)
+	Ac = A - np.mean(A)
+	fft_size = 2 ** int(np.ceil(np.log2(2 * N)))
+	fft_data = np.fft.fft(Ac, n=fft_size)
+	psd = fft_data * np.conj(fft_data)
+	acv = np.fft.ifft(psd).real[:N]
+	acv /= np.arange(N, 0, -1)
+	acf = acv / acv[0]
+	return acf
 
 
