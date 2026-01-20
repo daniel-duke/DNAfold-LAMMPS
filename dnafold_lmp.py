@@ -52,7 +52,7 @@ def main():
 		nsim = 1					# number of simulations, starting with given random seed and incrementing by 1 for each simulation
 
 		### choose parameters
-		nstep			= 1E6		# steps		- number of production steps
+		nstep			= 1E7		# steps		- number of production steps
 		nstep_relax		= 1E5		# steps		- number of relaxation steps
 		dump_every		= 1E4		# steps		- number of steps between positions dumps
 		dbox			= 40		# nm		- periodic boundary diameter
@@ -216,7 +216,7 @@ def readInput(inFile=None, rseed=1, cadFile=None, rstapFile=None, oxFiles=None, 
 		'rseed_mis': 		rseed_mis,		# int			- random seed for misbinding (None to match general random seed)
 		'bridgeEnds':		False,			# bool			- whether to include end bridging reactions (if applicable)
 		'dehyb': 			False,			# bool			- whether to include dehybridization reactions
-		'debug': 			False,			# bool			- whether to include debugging output
+		'debug': 			True,			# bool			- whether to include debugging output
 		'T':				300,			# K				- temperature
 		'T_relax':			600,			# K				- temperature for relaxation (set to 300 if starting bound)
 		'r_h_bead':			1.28,			# nm			- hydrodynamic radius of single bead
@@ -390,23 +390,14 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_crossove
 	else:
 		r = initPositions(strands, p)
 
-	### add dummy bead positions
-	dummy_offset = 0.01
-	for bi in range(p.n_scaf):
-		r_dummy = r[bi] + dummy_offset*ars.randUnitVec(rng=p.rng)
-		r = np.vstack((r, [r_dummy]))
-	for bi in range(p.n_scaf):
-		r_dummy = r[bi] + dummy_offset*ars.randUnitVec(rng=p.rng)
-		r = np.vstack((r, [r_dummy]))
-
 	### initialize
-	molecules = np.ones(p.nbead+2*p.n_scaf,dtype=int)
-	types = np.ones(p.nbead+2*p.n_scaf,dtype=int)
-	charges = np.zeros(p.nbead+2*p.n_scaf)
+	molecules = np.ones(p.nbead,dtype=int)
+	types = np.ones(p.nbead,dtype=int)
+	hyb_status = np.zeros(p.nbead,dtype=int)
 	bonds = np.zeros((0,3),dtype=int)
 	angles = np.zeros((0,4),dtype=int)
 
-	### adjust molecule and type for staples
+	### adjustments for staples
 	for ci in range(p.stap_copies):
 		for obi in range(p.n_scaf,p.n_ori):
 			rbi = obi + ci*p.n_stap
@@ -415,24 +406,6 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_crossove
 			if is_reserved_strand[strands[obi]] and not (p.startBound or p.forceBind):
 				types[rbi] = 3
 				r[rbi] = [0,0,0]
-
-	### set type for rigid body duplicate beads
-	types[p.nbead:p.nbead+p.n_scaf] = 4
-	types[p.nbead+p.n_scaf:p.nbead+2*p.n_scaf] = 5
-
-	### set hyb charges
-	for bi in range(p.nbead, p.nbead+p.n_scaf):
-		charges[bi] = 1
-
-	### set angle charges
-	for bi in range(p.n_scaf):
-		charges[bi] = is_crossover[bi] + 1
-
-	### dummy atom
-	r = np.vstack((r,np.zeros((1,3))))
-	molecules = np.append(molecules,0)
-	types = np.append(types,3)
-	charges = np.append(charges,0)
 
 	### scaffold backbone bonds
 	for bi in range(p.n_scaf-1):
@@ -467,16 +440,7 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_crossove
 				atom1 = bi + p.nbead + p.n_scaf + 1
 				atom2 = complements[bi] + 1
 				bonds = np.append(bonds,[[type,atom1,atom2]],axis=0)
-				charges[bi+p.nbead] = 2
-
-	### dummy bonds
-	for bi in range(p.n_scaf):
-		type = 3
-		atom1 = bi + 1
-		atom2 = bi + p.nbead + 1
-		atom3 = bi + p.nbead + p.n_scaf + 1
-		bonds = np.append(bonds,[[type,atom1,atom2]],axis=0)
-		bonds = np.append(bonds,[[type,atom2,atom3]],axis=0)
+				hyb_status[bi] = 1
 
 	### angles
 	nangle = 0
@@ -493,25 +457,21 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_crossove
 							atom2 = bi + 1
 							atom3 = bi_3p + 1
 							angles = np.append(angles,[[type,atom1,atom2,atom3]],axis=0)
-							charges[bi] = type + 2
 
-	### count bond types
-	nbondType = 3 + p.nmisBond
+	### dummy atom
+	r = np.vstack([r,np.zeros(3)])
+	molecules = np.append(molecules,0)
+	types = np.append(types,3)
+	comp_factors = np.vstack([comp_factors,np.zeros(p.ncompFactor)])
+	hyb_status = np.append(hyb_status,0)
 
-	### expand complementary factors
-	comp_factors = np.vstack((comp_factors, comp_factors[:p.n_scaf], comp_factors[:p.n_scaf]))
-	comp_factors = np.vstack((comp_factors,np.zeros((1,p.ncompFactor))))
+	### compile extras
+	extras = np.column_stack((comp_factors,hyb_status))
+	e_precision = [4]*p.ncompFactor + [0]
 
 	### write geometry file
 	outGeoFile = outSimFold + "geometry.in"
-	ars.writeGeo(outGeoFile, p.dbox, r, molecules, types, bonds, angles, nbondType=nbondType, nangleType=2, charges=charges, extras=comp_factors, x_precision=4)
-
-	### write pairs file
-	pairsFile = outSimFold + "pairs.txt"
-	with open(pairsFile, 'w') as f:
-		for bi in range(p.n_scaf):
-			f.write(f"{bi+1} {bi+p.nbead+1}\n")
-			f.write(f"{bi+1} {bi+p.nbead+p.n_scaf+1}\n")
+	ars.writeGeo(outGeoFile, p.dbox, r, molecules, types, bonds, angles, nbondType=3+p.nmisBond, nangleType=2, extras=extras, x_precision=4, e_precision=e_precision)
 
 	### return positions (without dummy atom)
 	r = r[0:p.nbead]
@@ -630,14 +590,14 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 			"units           nano\n"
 			"dimension       3\n"
 			"boundary        p p p\n"
-			"atom_style      full\n\n")
+			"atom_style      molecular\n\n")
 
 		### read geometry data
 		f.write(
 			"## Geometry\n"
 			"fix extras      all property/atom")
-		for i in range(p.ncompFactor): f.write(f" d_extra{i+1}")
-		f.write("\n"
+		for i in range(p.ncompFactor): f.write(f" d_CF{i+1}")
+		f.write(" i_HS\n"
 			"read_data       geometry.in fix extras NULL Extras &\n"
 			"                extra/bond/per/atom 10 &\n"
 			"                extra/angle/per/atom 10 &\n"
@@ -650,10 +610,8 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 		   f"neigh_modify    every {int(neigh_every)}\n"
 		   f"pair_style      hybrid zero 0.0 lj/cut {p.r12_cut_WCA:0.2f}\n"
 			"pair_modify     pair lj/cut shift yes\n"
-		   f"pair_coeff      * * zero\n"
-		   f"pair_coeff      2 2 lj/cut {p.epsilon:0.2f} {p.sigma:0.2f} {p.r12_cut_WCA:0.2f}\n"
-		   f"pair_coeff      5 5 lj/cut {p.epsilon:0.2f} {p.sigma:0.2f} {p.r12_cut_WCA:0.2f}\n"
-		   f"pair_coeff      2 5 lj/cut {p.epsilon:0.2f} {p.sigma:0.2f} {p.r12_cut_WCA:0.2f}\n"
+		   f"pair_coeff      * * lj/cut {p.epsilon:0.2f} {p.sigma:0.2f} {p.r12_cut_WCA:0.2f}\n"
+		   f"pair_coeff      * 3 zero\n"
 			"special_bonds   lj 0.0 1.0 1.0\n"
 		   f"comm_modify     cutoff {comm_cut}\n")
 
@@ -678,13 +636,9 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 		   f"angle_coeff     2 {p.k_theta/2:0.2f} 90\n")
 
 		### group atoms
-		for i in range(p.ncompFactor): f.write(
-		   f"variable        varCF{i+1} atom d_extra{i+1}\n")
 		f.write(
-			"variable        varQ atom q\n"
-			"variable        varID atom id\n"
 		   f"group           real id <= {p.nbead}\n"
-			"group           scaf type 1 4 5\n"
+			"group           scaf type 1\n"
 			"group           stap type 2\n"
 		   f"thermo          {int(p.dump_every*10)}\n\n")
 
@@ -693,85 +647,17 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 			"## Relaxation\n"
 		   f"fix             tstat1 real langevin {p.T} {p.T} {1/p.gamma_t:0.4f} {p.rseed}\n"
 			"fix             tstat2 real nve\n"
-			"fix             glue1 scaf attach pairs.txt\n"
 		   f"timestep        {p.dt}\n"
 		   f"run             {int(p.nstep_relax)}\n"
 			"unfix           tstat1\n"
 			"unfix           tstat2\n"
-			"unfix           glue1\n"
 			"reset_timestep  0\n\n")
 
-		#-------- molecule templates --------#
-
-		# ### molecule template header
-		# f.write(
-		# 	"## Molecules\n")
-
-		# ### hyb bond templates
-		# for ri in range(nreact_bondHyb): f.write(
-		#    f"molecule        hybBond{ri+1}_mol_bondNo react/hybBond{ri+1}_mol_bondNo.txt\n"
-		#    f"molecule        hybBond{ri+1}_mol_bondYa react/hybBond{ri+1}_mol_bondYa.txt\n")
-
-		# ### misbinding templates
-		# for ri in range(nreact_bondMis): f.write(
-		#    f"molecule        misBond{ri+1:0>{len_nrbM}}_mol react/misBond{ri+1:0>{len_nrbM}}_mol.txt\n")
-
-		# ### angle activation templates
-		# for ri in range(nreact_angleAct): f.write(
-		#    f"molecule        angleAct{ri+1:0>{len_nraH}}_mol react/angleAct{ri+1:0>{len_nraH}}_mol.txt\n")
-
-		# ### angle deactivation templates
-		# for ri in range(nreact_angleDeact): f.write(
-		#    f"molecule        angleDeact{ri+1}_mol react/angleDeact{ri+1}_mol.txt\n")
-
-		# ### bridge templates
-		# for ri in range(nreact_bridge): f.write(
-		#    f"molecule        bridge_mol_bondNo react/bridge_mol_bondNo.txt\n"
-		#    f"molecule        bridge_mol_bondYa react/bridge_mol_bondYa.txt\n")
-
-		# ### bridge breaking templates
-		# for ri in range(nreact_unbridge): f.write(
-		#    f"molecule        unbridge{ri+1}_mol_bondYa react/unbridge{ri+1}_mol_bondYa.txt\n"
-		#    f"molecule        unbridge{ri+1}_mol_bondNo react/unbridge{ri+1}_mol_bondNo.txt\n")
-		# f.write("\n")
-
-		#-------- reactions --------#
-
-		# ### reaction header
-		# f.write(
-		# 	"## Reactions\n"
-		# 	"fix             reactions all bond/react reset_mol_ids no file dump_reactions.txt")
-
-		# ### bond hybridization reactions
-		# for ri in range(nreact_bondHyb): f.write(
-		#    f" &\n                react bondHyb{ri+1} all {int(react_every_bondHyb)} 0.0 {r12_cut_react_hybBond:.1f} hybBond{ri+1}_mol_bondNo hybBond{ri+1}_mol_bondYa react/bondHyb{ri+1}_map.txt custom_charges 3")
-		
-		# ### bond dehybridization reactions
-		# for ri in range(nreact_bondDehyb): f.write(
-		#    f" &\n                react bondDehyb{ri+1} all {int(react_every_bondDehyb)} {r12_cut_react_hybBond:.1f} {comm_cut} hybBond{ri+1}_mol_bondYa hybBond{ri+1}_mol_bondNo react/bondDehyb{ri+1}_map.txt custom_charges 2")
-		
-		# ### misbinding reactions
-		# for ri in range(nreact_bondMis): f.write(
-		#    f" &\n                react bondMis{ri+1:0>{len_nrbM}} all {int(react_every_bondMis)} 0.0 {r12_cut_react_hybBond:.1f} misBond{ri+1:0>{len_nrbM}}_mol misBond{ri+1:0>{len_nrbM}}_mol react/bondMis{ri+1:0>{len_nrbM}}_map.txt custom_charges 1")
-
-		# ### angle activation reactions
-		# for ri in range(nreact_angleAct): f.write(
-		#    f" &\n                react angleAct{ri+1:0>{len_nraH}} all {int(react_every_angleAct)} 0.0 3 angleAct{ri+1:0>{len_nraH}}_mol angleAct{ri+1:0>{len_nraH}}_mol react/angleAct{ri+1:0>{len_nraH}}_map.txt custom_charges 7")
-
-		# ### angle deactivation reactions
-		# for ri in range(nreact_angleDeact): f.write(
-		#    f" &\n                react angleDeact{ri+1} all {int(react_every_angleDeact)} {p.r12_cut_hyb:.1f} {comm_cut} angleDeact{ri+1}_mol angleDeact{ri+1}_mol react/angleDeact{ri+1}_map.txt custom_charges 1")
-
-		# ### bridge making reaction
-		# for ri in range(nreact_bridge): f.write(
-		#    f" &\n                react bridge all {int(react_every_bondHyb)} 0.0 {r12_cut_react_bridge:.2f} bridge_mol_bondNo bridge_mol_bondYa react/bridge_map.txt custom_charges 3")
-
-		# ### bridge breaking reactions
-		# for ri in range(nreact_unbridge): f.write(
-		#    f" &\n                react unbridge{ri+1} all {int(react_every_bondDehyb)} {p.r12_cut_hyb:.1f} {comm_cut} unbridge{ri+1}_mol_bondYa unbridge{ri+1}_mol_bondNo react/unbridge{ri+1}_map.txt custom_charges 1")
-		# f.write("\n\n")
-
-		#-------- end reactions --------#
+		### reactions
+		f.write(
+			"## Reactions\n"
+		   f"fix             react1 all dnafold/bond/hyb {int(react_every_bondHyb)} scaf stap 2 {r12_cut_react_hybBond:.2f} d_CF1 0.0 i_HS\n"
+		   f"fix             react2 scaf dnafold/angle/hyb {int(react_every_angleAct)} 1 i_HS\n\n")
 	
 		### binding updates
 		f.write(
@@ -799,16 +685,13 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 			"compute         compDA1 all angle/local theta eng\n"
 			"compute         compDA2 all property/local atype aatom1 aatom2 aatom3\n"
 		   f"dump            dumpDA all local {int(p.dump_every)} dump_angles.dat index c_compDA1[1] c_compDA1[2] c_compDA2[1] c_compDA2[2] c_compDA2[3] c_compDA2[4]\n"
-			"dump_modify     dumpDA append yes\n"
-		   f"dump            dumpDC all custom {int(p.dump_every)} dump_charges.dat id q\n"
-			"dump_modify     dumpDC sort id append yes\n\n")
+			"dump_modify     dumpDA append yes\n")
 
 		### production
 		f.write(
 			"## Production\n"
 		   f"fix             tstat1 real langevin {p.T} {p.T} {1/p.gamma_t:0.4f} {p.rseed}\n"
 			"fix             tstat2 real nve\n"
-			"fix             glue1 scaf attach pairs.txt\n"
 		   f"timestep        {p.dt}\n"
 		   f"dump            dumpT real custom {int(p.dump_every)} trajectory.dat id mol xs ys zs\n"
 			"dump_modify     dumpT sort id append yes\n"
