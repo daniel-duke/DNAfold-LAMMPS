@@ -683,7 +683,7 @@ def parseCaDNAno(cadFile):
 	### initialize
 	scaffold = []
 	staples = []
-	fileF_end_scaf = None
+	fiveP_end_scaf = None
 	fiveP_ends_stap = []
 	vstrand_rows = {}
 	vstrand_cols = {}
@@ -693,19 +693,17 @@ def parseCaDNAno(cadFile):
 
 		### get virtual strand index
 		vi = el1["num"]
-		vstrand_rows[vi] = vstrand_row_current
-		vstrand_cols[vi] = vstrand_col_current
 		
 		### loop over the elements of the virtual strand
 		for el2_key, el2 in el1.items():
 
 			### read virtual strand row index
 			if el2_key == "row":
-				vstrand_row_current = el2
+				vstrand_rows[vi] = el2
 
 			### read virtual strand col index
 			elif el2_key == "col":
-				vstrand_col_current = el2
+				vstrand_cols[vi] = el2
 			
 			### read scaffold side of virtual strand
 			elif el2_key == "scaf":
