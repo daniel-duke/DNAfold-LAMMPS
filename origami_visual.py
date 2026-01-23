@@ -29,7 +29,7 @@ def main():
 		parser.add_argument('--circularScaf',	type=int,	default=True,	help='whether to add backbone bond between scaffold ends')
 		parser.add_argument('--scaf_shift',		type=int,	default=0,		help='if linear scaffold, bead shift for cut location (3\' end chasing 5\' end)')
 		parser.add_argument('--hideStap',		type=int,	default=False,	help='whether to hide all staples from view, only showing scaffold')
-		parser.add_argument('--win_render',		type=str,	default='none',	help='what window to render (none, front, side_ortho, side_perspec, corner)')
+		parser.add_argument('--win_render',		type=str,	default=None,	help='what window to render (none, front, side_ortho, side_perspec, corner)')
 		
 		### set arguments
 		args = parser.parse_args()
@@ -116,7 +116,7 @@ def writeOvito(ovitoFile, outGeoFile, figFile, hideStap, win_render):
 	pipeline.modifiers.append(DeleteSelectedModifier())
 
 	### render chosen viewport
-	if win_render != 'none':
+	if win_render is not None:
 		if win_render == 'front':
 			viewport = scene.viewports[0]
 		elif win_render == 'side_ortho':
