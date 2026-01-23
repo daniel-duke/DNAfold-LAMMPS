@@ -59,7 +59,7 @@ def main():
 	parser.add_argument('--mov_avg_stride',	type=int,	default=1,			help='number of final extracted steps to average for product quality')
 	parser.add_argument('--corr_var',		type=str,	default='final_S',	help='what to correlate with the strands (final_S, final_n_hyb)')
 	parser.add_argument('--corr_type',		type=str,	default='hyb_last',	help='how to average correlation across strand (hyb_avg, hyb_first, hyb_last, corr_avg, corr_max')
-	parser.add_argument('--values_report',	type=str,	default='none',		help='what staple results to report (none, staple, corr, all)')
+	parser.add_argument('--values_report',	type=str,	default=None,		help='what staple results to report (none, staple, corr, all)')
 	parser.add_argument('--doML',			type=int,	default=False,		help='whether to attempt using machine learning to uncover correlations')
 
 	### set arguments
@@ -182,7 +182,7 @@ def main():
 	writeOvito(ovitoFile, outGeoFile)
 
 	### report correlations
-	if values_report != 'none':
+	if values_report is not None:
 
 		### values
 		staple_labels = np.arange(2,max(strands)+1)

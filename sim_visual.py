@@ -39,7 +39,7 @@ def main():
 	parser.add_argument('--confFile',		type=str, 	default=None,	help='if aligning by RMSD and using oxdna positions, name of conformation file')
 	parser.add_argument('--coarse_time',	type=int,	default=1,		help='if unifying or aligning, coarse factor for time steps')
 	parser.add_argument('--hideStap',		type=int,	default=False,	help='whether to hide all staples from view, only showing scaffold')
-	parser.add_argument('--win_render',		type=str,	default='none',	help='what window to render (none, front, side_ortho, side_perspec, corner)')
+	parser.add_argument('--win_render',		type=str,	default=None,	help='what window to render (none, front, side_ortho, side_perspec, corner)')
 	parser.add_argument('--frame_rate',		type=float,	default=10,		help='if rendering, frame rate of movie (frames per second)')
 	parser.add_argument('--frame_start',	type=int,	default=0,		help='if rendering, first frame of the movie')
 	parser.add_argument('--frame_stop',		type=int,	default=None,	help='if rendering, last frame of the movie (None for last step)')
@@ -191,7 +191,7 @@ def main():
 	pipeline.modifiers.append(DeleteSelectedModifier())
 
 	### render chosen viewport
-	if win_render != 'none':
+	if win_render is not None:
 		if win_render == 'front':
 			viewport = scene.viewports[0]
 		elif win_render == 'side_ortho':

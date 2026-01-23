@@ -1,6 +1,7 @@
 import armament as ars
 import numpy as np
 import matplotlib.pyplot as plt
+from matplotlib.colors import to_rgb
 from scipy.stats import gaussian_kde
 from scipy.stats import norm
 from scipy.stats import lognorm
@@ -548,7 +549,7 @@ def unpickle(pklFile, dims=None, hushExtraFlag=False):
 			sys.exit()
 
 		### trim pickle array if too long
-		elif len(cucumber) > len(sims):
+		elif len(cucumber) > len(dims):
 			if not hushExtraFlag:
 				print("Flag: pickle array contained more elements than expected, ignoring some elements of the pickle array.")
 			cucumber = cucumber[:len(dims)]
@@ -856,7 +857,7 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 	if plotBins:
 		bars = plt.bar(centers, heights/scale, width_bin, color=color, alpha=alpha)
 		plt.bar(centers, heights/scale, width_bin, facecolor='none', edgecolor=edgecolor, alpha=edgealpha)
-		color = bars[0].get_facecolor()[:3]
+		color = to_rgb(bars[0].get_facecolor())
 		if not isDataLabeled:
 			bars[0].set_label(label)
 			isDataLabeled = True
@@ -864,7 +865,7 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 	### plot data as steps
 	if plotSteps:
 		bars = plt.hist(A, nbin, weights=weights, range=Alim_bin, color=color, linewidth=2, histtype='step')[2]
-		color = bars[0].get_edgecolor()[:3]
+		color = to_rgb(bars[0].get_edgecolor())
 		if not isDataLabeled:
 			bars[0].set_label(label)
 			isDataLabeled = True
@@ -872,7 +873,7 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 	### plot data as line
 	if plotLine:
 		line = plt.plot(centers, heights, color=color, linewidth=2)[0]
-		color = line.get_color()[:3]
+		color = to_rgb(line.get_color())
 		if not isDataLabeled:
 			line.set_label(label)
 			isDataLabeled = True
@@ -900,7 +901,7 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 		X = np.linspace(Alim_bin[0], Alim_bin[1], npoint_fit)
 		Y = gaussian_kde(A, weights=weights)(X)*area_full
 		curve = plt.plot(X, Y/scale, color=color, linewidth=2)[0]
-		color = curve.get_color()[:3]
+		color = to_rgb(curve.get_color())
 		if gauss_color != 'match':
 			curve.set_color(gauss_color)
 		if gauss_label == 'match':
@@ -925,13 +926,14 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 			if gauss_color != 'match':
 				patch.set_color(gauss_color)
 
+
 	### normal fit
 	if plotNorm:
 		mu, sigma = ars.calcNormStats(A, weights)
 		X = np.linspace(Alim_bin[0], Alim_bin[1], npoint_fit)
 		Y = norm.pdf(X, loc=mu, scale=sigma)*area_full
 		curve = plt.plot(X, Y/scale, color=color, linewidth=2)[0]
-		color = curve.get_color()[:3]
+		color = to_rgb(curve.get_color())
 		if norm_color != 'match':
 			curve.set_color(norm_color)
 		if norm_label == 'match':
@@ -964,7 +966,7 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 		X = np.linspace(Alim_bin[0], Alim_bin[1], npoint_fit)
 		Y = lognorm.pdf(X, s=sigma, scale=np.exp(mu))*area_full
 		curve = plt.plot(X, Y/scale, color=color, linewidth=2)[0]
-		color = curve.get_color()[:3]
+		color = to_rgb(curve.get_color())
 		if logNorm_color != 'match':
 			curve.set_color(logNorm_color)
 		if logNorm_label == 'match':
@@ -1208,6 +1210,50 @@ def optbins(A, maxM):
 	return optM
 
 
+### calculate correlation time
+def calcCorrTime(A, hush=False):
+	acf = ars.calcAutocorr(A)
+
+	### Sokal window method
+	M = 5
+	tau = None
+	tau_cumsum = np.cumsum(acf[1:])	
+	for i, tau_est in enumerate(tau_cumsum):
+		if i + 1 >= M * tau_est:
+			tau = tau_est
+			break
+
+	### check for unconverged correlation
+	if tau == None:
+		print("Error: Correlation time estimate did not converge.")
+		sys.exit()
+
+	### check for uncorrelated data
+	if tau < 1:
+		tau = 0
+
+	### check for poor estimate
+	tau_int = 1+2*tau
+	if not hush and len(A) < 50*tau_int:
+		print("Warning: Correlation time estimate could be inaccurate.")
+	
+	### result
+	return tau
+
+
+### calculate autocorrelation function (fast but unintuitive)
+def calcAutocorr(A):
+	N = len(A)
+	Ac = A - np.mean(A)
+	fft_size = 2 ** int(np.ceil(np.log2(2 * N)))
+	fft_data = np.fft.fft(Ac, n=fft_size)
+	psd = fft_data * np.conj(fft_data)
+	acv = np.fft.ifft(psd).real[:N]
+	acv /= np.arange(N, 0, -1)
+	acf = acv / acv[0]
+	return acf
+
+
 ### calculate sem assuming independent measurements
 def calcSEM(A):
 	return np.std(A) / np.sqrt(len(A))
@@ -1257,6 +1303,17 @@ def randPos(dbox3, rng=np.random):
 	for i in range(3):
 		x[i] = rng.uniform(-dbox3[i]/2, dbox3[i]/2)
 	return x
+
+
+### calculate weighted standard deviation
+def calcNormStats(A, weights=None):
+	if weights is None:
+		return np.mean(A), np.std(A)
+	else:
+		sumw = np.sum(weights)
+		mu = np.sum(weights*A)/sumw
+		sigma = np.sqrt(np.sum(weights*(A-mu)**2)/sumw)
+		return mu, sigma
 
 
 ### get common nice colors
@@ -1363,60 +1420,5 @@ def isarray(x):
 	if isinstance(x, list) or isinstance(x, np.ndarray):
 		return True
 	return False
-
-
-### calculate correlation time
-def calcCorrTime(A, hush=False):
-	acf = ars.calcAutocorr(A)
-
-	### Sokal window method
-	M = 5
-	tau = None
-	tau_cumsum = np.cumsum(acf[1:])	
-	for i, tau_est in enumerate(tau_cumsum):
-		if i + 1 >= M * tau_est:
-			tau = tau_est
-			break
-
-	### check for unconverged correlation
-	if tau == None:
-		print("Error: Correlation time estimate did not converge.")
-		sys.exit()
-
-	### check for uncorrelated data
-	if tau < 1:
-		tau = 0
-
-	### check for poor estimate
-	tau_int = 1+2*tau
-	if not hush and len(A) < 50*tau_int:
-		print("Warning: Correlation time estimate could be inaccurate.")
-	
-	### result
-	return tau
-
-
-### calculate weighted standard deviation
-def calcNormStats(A, weights=None):
-	if weights is None:
-		return np.mean(A), np.std(A)
-	else:
-		sumw = np.sum(weights)
-		mu = np.sum(weights*A)/sumw
-		sigma = np.sqrt(np.sum(weights*(A-mu)**2)/sumw)
-		return mu, sigma
-
-
-### calculate autocorrelation function (fast but unintuitive)
-def calcAutocorr(A):
-	N = len(A)
-	Ac = A - np.mean(A)
-	fft_size = 2 ** int(np.ceil(np.log2(2 * N)))
-	fft_data = np.fft.fft(Ac, n=fft_size)
-	psd = fft_data * np.conj(fft_data)
-	acv = np.fft.ifft(psd).real[:N]
-	acv /= np.arange(N, 0, -1)
-	acf = acv / acv[0]
-	return acf
 
 
