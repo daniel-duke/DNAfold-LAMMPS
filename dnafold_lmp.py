@@ -400,7 +400,7 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_half_bea
 		for obi in range(p.n_scaf,p.n_ori):
 			if backbone_neighbors[obi][1] != -1:
 				if is_reserved_strand[strands[obi]] and not (p.startBound or p.forceBind):
-					type = 2 + p.nlevel_U
+					type = 2
 				else:
 					type = 1
 				atom1 = obi + ci*p.n_stap + 1
@@ -424,7 +424,7 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_half_bea
 	### half bonds
 	for bi in range(p.nbead):
 		if len(complements[bi]) > 2 and hyb_status[bi] == 2:
-			type = 2 + p.nlevel_U
+			type = p.nlevel_U + 3
 			atom1 = complements[bi][0] + 1
 			atom2 = complements[bi][1] + 1
 			bonds = np.append(bonds,[[type,atom1,atom2]],axis=0)
@@ -461,7 +461,7 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_half_bea
 
 	### write geometry file
 	outGeoFile = outSimFold + "geometry.in"
-	ars.writeGeo(outGeoFile, p.dbox, r, molecules, types, bonds, angles, nbondType=2+p.nlevel_U, nangleType=2, extras=extras, x_precision=4, e_precision=0)
+	ars.writeGeo(outGeoFile, p.dbox, r, molecules, types, bonds, angles, nbondType=3+p.nlevel_U, nangleType=2, extras=extras, x_precision=4, e_precision=0)
 
 	### return positions (without dummy atom)
 	r = r[0:p.nbead]
@@ -598,15 +598,16 @@ def writeInput(outSimFold, complements, is_half_bead, nhyb, nangle, p):
 		### basic bonded interactions
 		f.write(
 		   f"bond_style      hybrid zero harmonic table linear {npoint_hybBond}\n"
-		   f"bond_coeff      1 harmonic {p.k_x*6.96/2:0.2f} {p.r12_eq:0.2f}\n")
+		   f"bond_coeff      1 harmonic {p.k_x*6.96/2:0.2f} {p.r12_eq:0.2f}\n"
+		   f"bond_coeff      2 zero\n")
 
 		### misbinding bonds
 		for i in range(p.nlevel_U): f.write(
-		   f"bond_coeff      {i+2} table hyb_bonds.txt {names_hybBond[i]}\n")
+		   f"bond_coeff      {i+3} table hyb_bonds.txt {names_hybBond[i]}\n")
 
 		### dummy bond (for reserved staples)
 		f.write(
-		   f"bond_coeff      {p.nlevel_U+2} zero\n")
+		   f"bond_coeff      {btype_dummy_hyb} zero\n")
 
 		### angled interactions
 		f.write(
@@ -641,9 +642,9 @@ def writeInput(outSimFold, complements, is_half_bead, nhyb, nangle, p):
 		### reactions
 		f.write(
 			"## Reactions\n"
-		   f"fix             dna1 all dnafold/bond/pre {int(react_every_bondPre)} {r12_cut_react_bondPre:.2f} {p.nlevel_U+2} hyb_params.txt v_T\n"
-		   f"fix             dna2 all dnafold/bond/half {int(react_every_bondHalf)} {r12_cut_react_bondPre:.2f} {p.nlevel_U+2} \n"
-		   f"fix             dna3 all dnafold/bond/hyb {int(react_every_bondHyb)} {r12_cut_react_bondHyb:.2f} {p.nlevel_U+2} hyb_params.txt v_T\n"
+		   f"fix             dna1 all dnafold/bond/pre {int(react_every_bondPre)} {r12_cut_react_bondPre:.2f} {btype_dummy_hyb} hyb_params.txt v_T\n"
+		   f"fix             dna2 all dnafold/bond/half {int(react_every_bondHalf)} {r12_cut_react_bondPre:.2f} {btype_dummy_hyb} \n"
+		   f"fix             dna3 all dnafold/bond/hyb {int(react_every_bondHyb)} {r12_cut_react_bondHyb:.2f} {btype_dummy_hyb} hyb_params.txt v_T\n"
 		   f"fix             dna4 scaf dnafold/angle/hyb {int(react_every_angleAct)} {dtheta_cut_react}\n"
 		   f"fix             dna5 scaf dnafold/angle/lp {int(react_every_angleLp)} {p.r12_eq:0.2f} lp_params.txt v_T\n\n")
 	
@@ -754,7 +755,7 @@ def writeHybParams(outSimFold, complements, is_half_bead, U_hyb_levels, p):
 
 	### count digits
 	len_natom = len(str(p.nbead))
-	len_nlevel = len(str(p.nlevel_U))
+	len_btype = len(str(p.nlevel_U+2))
 	len_U = len(str(int(np.max(U_all))))
 
 	### write file
@@ -767,7 +768,7 @@ def writeHybParams(outSimFold, complements, is_half_bead, U_hyb_levels, p):
 
 		### bond types
 		for i in range(p.nlevel_U):
-			f.write(f"{int(i+2):<{len_nlevel}} {U_hyb_levels[i]:.2f}\n")
+			f.write(f"{int(i+3):<{len_nlevel}} {U_hyb_levels[i]:.2f}\n")
 
 		### temperature precision
 		precision = 2

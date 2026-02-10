@@ -75,7 +75,7 @@ def main():
 
 	### read geometry
 	geoFile = simFolds[0] + geoFileName
-	strands, bonds_backbone, complements, compFactors, n_scaf, nbead, circularScaf = processGeo(geoFile)
+	strands, bonds_backbone, n_scaf, nbead, circularScaf = processGeo(geoFile)
 
 	### scaffold cut warning
 	if circularScaf and scaf_shift != 0:
@@ -87,12 +87,12 @@ def main():
 	### write conectivity vars
 	ars.createSafeFold("analysis")
 	outConnFile = "analysis/connectivity_vars.pkl"
-	writeConn(outConnFile, strands, bonds_backbone, complements, compFactors, n_scaf, nbead, circularScaf, scaf_shift)
+	writeConn(outConnFile, strands, bonds_backbone, n_scaf, nbead, circularScaf, scaf_shift)
 
 	### assemble data params
 	params = []
 	for i in range(nsim):
-		params.append((simFolds[i], datFileName, misFile, strands, bonds_backbone, complements, compFactors, n_scaf, nstep_skip, nstep_max, coarse_time, center, unwrap, bicolor, r12_cut_hyb))
+		params.append((simFolds[i], datFileName, misFile, strands, bonds_backbone, n_scaf, nstep_skip, nstep_max, coarse_time, center, unwrap, bicolor, r12_cut_hyb))
 
 	### run in parallel if multiple simulations
 	if nsim == 1:
@@ -104,7 +104,7 @@ def main():
 
 
 ### body of main function
-def submain(simFold, datFileName, misFile, strands, bonds_backbone, complements, compFactors, n_scaf, nstep_skip, nstep_max, coarse_time, center, unwrap, bicolor, r12_cut_hyb):
+def submain(simFold, datFileName, misFile, strands, bonds_backbone, n_scaf, nstep_skip, nstep_max, coarse_time, center, unwrap, bicolor, r12_cut_hyb):
 
 	### output files
 	outFold = simFold + "analysis/"
@@ -148,22 +148,21 @@ def processGeo(geoFile):
 	strands = molecules[:nbead]
 
 	### get backbone bonds
-	bonds_backbone = getBackboneBonds(bonds)
+	bonds_backbone = bonds[bonds[i,0] == 1 or bonds[i,0] == 2]
 
 	### determine if scaffold is circular
 	circularScaf = True if np.sum(bonds_backbone[:,1]<=n_scaf)==n_scaf else False
 
 	### return results
-	return strands, bonds_backbone, complements, compFactors, n_scaf, nbead, circularScaf
+	return strands, bonds_backbone, n_scaf, nbead, circularScaf
 
 
 ### write connectivity vars pickle file
-def writeConn(outConnFile, strands, bonds_backbone, complements, compFactors, n_scaf, nbead, circularScaf, scaf_shift):
+def writeConn(outConnFile, strands, bonds_backbone, complements, n_scaf, nbead, circularScaf, scaf_shift):
 	params = {}
 	params['strands'] = strands
 	params['bonds_backbone'] = bonds_backbone
 	params['complements'] = complements
-	params['compFactors'] = compFactors
 	params['n_scaf'] = n_scaf
 	params['nbead'] = nbead
 	params['circularScaf'] = circularScaf
@@ -210,17 +209,6 @@ def writeHybStatus(outHybFile, hyb_status, dump_every):
 ################################################################################
 ### Calculation Managers
 
-### filter bonds array for backbone bonds
-def bonds_backbone = getBackboneBonds(bonds, molecules):
-	nbond = bonds.sahape[0]
-	is_backbone = np.zeros(nbone,dtype=int)
-	for i in range(nbond):
-		if bonds[i,0] == 1:
-			is_backbone = 1
-		elif molecules[bonds[i,1]-1] == molecules[bonds[i,2]-1]:
-
-
-
 ### use charges to get complimentary beads (for all beads)
 def getComplements(comp_tags, n_scaf, nbead):
 	complements = [[] for i in range(nbead)]
@@ -261,7 +249,7 @@ def calcHybStatus(points, dbox, n_scaf, misFile, complements, compFactors, r12_c
 
 	### misbinding
 	else:
-		# 1 for hybridized, decimal for level (1.00 for misbind, 1.01 for strongest misbond, etc...)
+		# 1 for hybridized, decimal for level (1.00 for bind, 1.01 for strongest misbond, etc...)
 		# 0 for unhybridized
 
 		mis_d2_cuts = utils.readMis(misFile)[0]

@@ -41,6 +41,7 @@ class parameters:
 	avoidAligningEnds: bool = False
 	avoidHalfBeads: bool = False
 	debug: bool = False
+	nshift: int = 0
 
 ### start
 def main():
@@ -54,6 +55,7 @@ def main():
 	parser.add_argument('--keepStapLoop',		action='store_true',		help='whether to keep stapLoop entries')
 	parser.add_argument('--avoidAligningEnds',	action='store_true',		help='whether to avoid aligning two complementary but unstacked ends')
 	parser.add_argument('--avoidHalfBeads',		action='store_true',		help='whether to use half beads')
+	parser.add_argument('--nshift',				type=int, default=0,		help='stop at Nth shift and print debug info (0 = disabled)')
 
 	### set arguments
 	args = parser.parse_args()
@@ -64,7 +66,8 @@ def main():
 		keepStapLoop = args.keepStapLoop,
 		avoidAligningEnds = args.avoidAligningEnds,
 		avoidHalfBeads = args.avoidHalfBeads,
-		debug = args.debug)
+		debug = args.debug,
+		nshift = args.nshift)
 
 
 ################################################################################
@@ -89,7 +92,7 @@ def main():
 		# if not p.avoidHalfBeads:
 		p.nnt_bead = 4
 		p.finalShift = True
-		scaffold, staples, colors_scaffold, colors_staples = DNAfoldify(scaffold, staples, colors_scaffold, colors_staples, p)
+		scaffold, staples, colors_scaffold, colors_staples = DNAfoldify(scaffold, staples, colors_scaffold, colors_staples, p, j, loops)
 
 	### write edited file
 	writeCaDNAno(j, scaffold, staples, colors_scaffold, colors_staples, loops, p)
@@ -223,14 +226,14 @@ def parseCaDNAno(p):
 
 
 ### write edited caDNAno file
-def writeCaDNAno(j, scaffold, staples, colors_scaffold, colors_staples, loops, p):
+def writeCaDNAno(j, scaffold, staples, colors_scaffold, colors_staples, loops, p, suffix="_edited"):
 	print("Writing caDNAno file...")
 
 	### initialize edited json
 	j_edit = copy.deepcopy(j)
 
 	### change name
-	cadEditFile = p.cadFile[:-5] + "_edited" + p.cadFile[-5:]
+	cadEditFile = p.cadFile[:-5] + suffix + p.cadFile[-5:]
 	j_edit["name"] = cadEditFile
 
 	### loop over virtual strands
@@ -774,11 +777,12 @@ def shiftBridge(nts, ntCs, ni_ext, dir_3p, p):
 ### Calculations
 
 ### adjust all nucleotides one-by-one
-def DNAfoldify(scaffold, staples, colors_scaffold, colors_staples, p):
+def DNAfoldify(scaffold, staples, colors_scaffold, colors_staples, p, j=None, loops=None):
 
 	### initialize
 	scaffold_fixed = set()
 	staples_fixed = set()
+	shift_count = 0
 
 	### loop over scaffold spots
 	print("Shifting scaffold crossovers...")
@@ -786,6 +790,12 @@ def DNAfoldify(scaffold, staples, colors_scaffold, colors_staples, p):
 	for ni in range(len(scaffold)):
 		dir_3p = getDir3pScaf(scaffold[ni][0])
 		if isIllegalCrossover(scaffold[ni], dir_3p, p):
+			shift_count += 1
+			if p.nshift > 0 and shift_count == p.nshift - 1 and j is not None:
+				writeCaDNAno(j, scaffold, staples, colors_scaffold, colors_staples, loops, p, suffix="_curr")
+			if p.nshift > 0 and shift_count == p.nshift:
+				printShiftDebug(scaffold, staples, colors_scaffold, colors_staples, scaffold_fixed, staples_fixed, ni, dir_3p, p, "scaffold crossover")
+				sys.exit()
 			scaffold, staples, colors_scaffold, colors_staples, scaffold_fixed, staples_fixed = fixGroup(
 			scaffold, staples, colors_scaffold, colors_staples, scaffold_fixed, staples_fixed, ni, dir_3p, p)
 		elif isNucleotideCrossover(scaffold[ni],dir_3p):
@@ -797,6 +807,12 @@ def DNAfoldify(scaffold, staples, colors_scaffold, colors_staples, p):
 	for ni in range(len(staples)):
 		dir_3p = getDir3pStap(staples[ni][0])
 		if isIllegalCrossover(staples[ni], dir_3p, p):
+			shift_count += 1
+			if p.nshift > 0 and shift_count == p.nshift - 1 and j is not None:
+				writeCaDNAno(j, scaffold, staples, colors_scaffold, colors_staples, loops, p, suffix="_curr")
+			if p.nshift > 0 and shift_count == p.nshift:
+				printShiftDebug(staples, scaffold, colors_staples, colors_scaffold, staples_fixed, scaffold_fixed, ni, dir_3p, p, "staple crossover")
+				sys.exit()
 			staples, scaffold, colors_staples, colors_scaffold, staples_fixed, scaffold_fixed = fixGroup(
 			staples, scaffold, colors_staples, colors_scaffold, staples_fixed, scaffold_fixed, ni, dir_3p, p)
 		elif isNucleotideCrossover(staples[ni],dir_3p):
@@ -809,6 +825,12 @@ def DNAfoldify(scaffold, staples, colors_scaffold, colors_staples, p):
 	for ni in range(len(scaffold)):
 		dir_3p = getDir3pScaf(scaffold[ni][0])
 		if isIllegalEnd(scaffold[ni], dir_3p, p):
+			shift_count += 1
+			if p.nshift > 0 and shift_count == p.nshift - 1 and j is not None:
+				writeCaDNAno(j, scaffold, staples, colors_scaffold, colors_staples, loops, p, suffix="_curr")
+			if p.nshift > 0 and shift_count == p.nshift:
+				printShiftDebug(scaffold, staples, colors_scaffold, colors_staples, scaffold_fixed, staples_fixed, ni, dir_3p, p, "scaffold end")
+				sys.exit()
 			scaffold, staples, colors_scaffold, colors_staples, scaffold_fixed, staples_fixed = fixGroup(
 			scaffold, staples, colors_scaffold, colors_staples, scaffold_fixed, staples_fixed, ni, dir_3p, p)
 		elif isNucleotideEnd(scaffold[ni],dir_3p):
@@ -820,6 +842,12 @@ def DNAfoldify(scaffold, staples, colors_scaffold, colors_staples, p):
 	for ni in range(len(staples)):
 		dir_3p = getDir3pStap(staples[ni][0])
 		if isIllegalEnd(staples[ni], dir_3p, p):
+			shift_count += 1
+			if p.nshift > 0 and shift_count == p.nshift - 1 and j is not None:
+				writeCaDNAno(j, scaffold, staples, colors_scaffold, colors_staples, loops, p, suffix="_curr")
+			if p.nshift > 0 and shift_count == p.nshift:
+				printShiftDebug(staples, scaffold, colors_staples, colors_scaffold, staples_fixed, scaffold_fixed, ni, dir_3p, p, "staple end")
+				sys.exit()
 			staples, scaffold, colors_staples, colors_scaffold, staples_fixed, scaffold_fixed = fixGroup(
 			staples, scaffold, colors_staples, colors_scaffold, staples_fixed, scaffold_fixed, ni, dir_3p, p)
 		elif isNucleotideEnd(staples[ni],dir_3p):
@@ -831,6 +859,12 @@ def DNAfoldify(scaffold, staples, colors_scaffold, colors_staples, p):
 	for ni in range(len(scaffold)):
 		dir_3p = getDir3pScaf(scaffold[ni][0])
 		if isIllegalBridge(scaffold[ni], dir_3p, p):
+			shift_count += 1
+			if p.nshift > 0 and shift_count == p.nshift - 1 and j is not None:
+				writeCaDNAno(j, scaffold, staples, colors_scaffold, colors_staples, loops, p, suffix="_curr")
+			if p.nshift > 0 and shift_count == p.nshift:
+				printShiftDebug(scaffold, staples, colors_scaffold, colors_staples, scaffold_fixed, staples_fixed, ni, dir_3p, p, "scaffold bridge")
+				sys.exit()
 			scaffold, staples, colors_scaffold, colors_staples, scaffold_fixed, staples_fixed = fixGroup(
 			scaffold, staples, colors_scaffold, colors_staples, scaffold_fixed, staples_fixed, ni, dir_3p, p)
 		elif isNucleotideBridge(scaffold[ni],dir_3p):
@@ -842,6 +876,12 @@ def DNAfoldify(scaffold, staples, colors_scaffold, colors_staples, p):
 	for ni in range(len(staples)):
 		dir_3p = getDir3pStap(staples[ni][0])
 		if isIllegalBridge(staples[ni], dir_3p, p):
+			shift_count += 1
+			if p.nshift > 0 and shift_count == p.nshift - 1 and j is not None:
+				writeCaDNAno(j, scaffold, staples, colors_scaffold, colors_staples, loops, p, suffix="_curr")
+			if p.nshift > 0 and shift_count == p.nshift:
+				printShiftDebug(staples, scaffold, colors_staples, colors_scaffold, staples_fixed, scaffold_fixed, ni, dir_3p, p, "staple bridge")
+				sys.exit()
 			staples, scaffold, colors_staples, colors_scaffold, staples_fixed, scaffold_fixed = fixGroup(
 			staples, scaffold, colors_staples, colors_scaffold, staples_fixed, scaffold_fixed, ni, dir_3p, p)
 		elif isNucleotideBridge(staples[ni],dir_3p):
@@ -849,6 +889,78 @@ def DNAfoldify(scaffold, staples, colors_scaffold, colors_staples, p):
 
 	### results
 	return scaffold, staples, colors_scaffold, colors_staples
+
+
+### print detailed debug info for the nshift-th shift and exit
+def printShiftDebug(nts, ntCs, colors, colorCs, nis_fixed, niCs_fixed, ni_init, dir_3p, p, feature_type):
+
+	dir_head = getDirHead(nts[ni_init], dir_3p)
+	vstrand_ref = nts[ni_init][0]
+
+	print("=" * 60)
+	print(f"NSHIFT DEBUG: Shift #{p.nshift}")
+	print(f"Feature type:     {feature_type}")
+	print(f"Location:         vstrand {nts[ni_init][0]}, nucleotide {nts[ni_init][1]}")
+	print(f"Nucleotide data:  {nts[ni_init]}")
+	print(f"Complement data:  {ntCs[ni_init]}")
+	print(f"dir_3p:           {dir_3p}")
+	print(f"dir_head:         {dir_head}")
+	print()
+
+	### show core group
+	nis_group_core, niCs_group_core = buildGroupCore(nts, ntCs, ni_init, vstrand_ref, dir_3p)
+	print(f"Core group (nts):  {sorted(nis_group_core)}")
+	print(f"  data: {[nts[ni] for ni in sorted(nis_group_core)]}")
+	print(f"Core group (ntCs): {sorted(niCs_group_core)}")
+	print(f"  data: {[ntCs[ni] for ni in sorted(niCs_group_core)]}")
+	print()
+
+	### try extension
+	dir_shift_ext = dir_head
+	output_ext = attemptFixGroup(nts, ntCs, colors, colorCs, nis_fixed, niCs_fixed,
+								 ni_init, dir_shift_ext, vstrand_ref, dir_3p, p)
+	cost_ext = output_ext[0]
+	nnt_shift_ext = output_ext[1]
+
+	print(f"--- Extension (dir_shift={dir_shift_ext}) ---")
+	print(f"  Cost:           {cost_ext}")
+	print(f"  Shift distance: {nnt_shift_ext}")
+	if cost_ext == math.inf:
+		print(f"  (infeasible)")
+	print()
+
+	### try contraction
+	dir_shift_con = -dir_head
+	output_con = attemptFixGroup(nts, ntCs, colors, colorCs, nis_fixed, niCs_fixed,
+								 ni_init, dir_shift_con, vstrand_ref, dir_3p, p)
+	cost_con = output_con[0]
+	nnt_shift_con = output_con[1]
+
+	print(f"--- Contraction (dir_shift={dir_shift_con}) ---")
+	print(f"  Cost:           {cost_con}")
+	print(f"  Shift distance: {nnt_shift_con}")
+	if cost_con == math.inf:
+		print(f"  (infeasible)")
+	print()
+
+	### show decision
+	print("--- Decision ---")
+	if cost_ext == math.inf and cost_con == math.inf:
+		print("  Both directions infeasible. fixGroup would return unchanged.")
+	elif cost_ext < cost_con:
+		print(f"  CHOOSE EXTENSION: cost {cost_ext} < {cost_con}")
+	elif cost_con < cost_ext:
+		print(f"  CHOOSE CONTRACTION: cost {cost_con} < {cost_ext}")
+	elif nnt_shift_ext < nnt_shift_con:
+		print(f"  CHOOSE EXTENSION: equal cost ({cost_ext}), fewer shifts ({nnt_shift_ext} < {nnt_shift_con})")
+	elif nnt_shift_con < nnt_shift_ext:
+		print(f"  CHOOSE CONTRACTION: equal cost ({cost_con}), fewer shifts ({nnt_shift_con} < {nnt_shift_ext})")
+	else:
+		if dir_head == 1:
+			print(f"  TIEBREAK: CHOOSE EXTENSION (dir_head == 1)")
+		else:
+			print(f"  TIEBREAK: CHOOSE CONTRACTION (dir_head != 1)")
+	print("=" * 60)
 
 
 ### build a group of nucleotides connected to a feature and find the optimal shift
