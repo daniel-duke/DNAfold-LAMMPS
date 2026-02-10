@@ -8,42 +8,37 @@ class parameters:
 	def __init__(self, params):
 
 		### set parameters
-		self.rseed = params['rseed']
-		self.rng = np.random.default_rng(params['rseed'])
 		self.nstep = params['nstep']
 		self.nstep_relax = params['nstep_relax']
 		self.dump_every = params['dump_every']
 		self.dt = params['dt']
 		self.dbox = params['dbox']
-		self.stap_copies = params['stap_copies']
+		self.T_init = params['T_init']
+		self.T_final = params['T_final']
+		self.T_relax = params['T_relax']
+		self.ncopy_stap = params['ncopy_stap']
 		self.circularScaf = params['circularScaf']
 		self.scaf_shift = params['scaf_shift']
 		self.reserveStap = params['reserveStap']
 		self.forceBind = params['forceBind']
 		self.startBound = params['startBound']
-		self.nmisBond = params['nmisBond']
-		self.ncompFactor = params['ncompFactor']
-		self.optCompFactors = params['optCompFactors']
-		self.optCompEfunc = params['optCompEfunc']
-		self.rseed_mis = params['rseed_mis']
-		self.rng_mis = np.random.default_rng(params['rseed_mis'])
-		self.bridgeEnds = params['bridgeEnds']
-		self.dehyb = params['dehyb']
+		self.seqDepHyb = params['seqDepHyb']
+		self.misbinding = params['misbinding']
+		self.nlevel_U = params['nlevel_U']
+		self.nlevel_T = params['nlevel_T']
 		self.debug = params['debug']
-		self.T = params['T']
-		self.T_relax = params['T_relax']
-		self.gamma_t = 6*np.pi*params['visc']*params['r_h_bead']
+		self.nnt_bead = params['nnt_bead']
 		self.sigma = params['sigma']
-		self.epsilon = 6.96*params['epsilon']
-		self.r12_cut_WCA = params['sigma']*2**(1/6)
+		self.epsilon = params['epsilon']
 		self.r12_eq = params['r12_eq']
-		self.k_x = 6.96*params['k_x']
+		self.k_x = params['k_x']
+		self.dsLp = params['dsLp']
 		self.r12_cut_hyb = params['r12_cut_hyb']
-		self.U_hyb = 6.96*params['U_hyb']
-		self.U_mis_max = 6.96*params['U_mis_max']
-		self.U_mis_min = 6.96*params['U_mis_min']
-		self.U_mis_shift = 6.96*params['U_mis_shift']
-		self.k_theta = params['dsLp']*0.0138*params['T']/params['r12_eq']
+		self.U_hyb = params['U_hyb']
+		self.U_hyb_max = params['U_hyb_max']
+		self.U_hyb_min = params['U_hyb_min']
+		self.U_mis_min = params['U_mis_min']
+		self.salt = params['salt']
 		self.n_scaf = 0
 		self.n_stap = 0
 		self.n_ori = 0
@@ -57,50 +52,73 @@ class parameters:
 			self.dump_every += 1
 			self.paramFlag = True
 
-		### check force binding and dehybridization
-		if self.forceBind and self.dehyb:
-			print("Flag: Dehybridization useless when force binding, removing dehybridization.")
-			self.dehyb = False
-			self.paramFlag = True
-
-		### check force binding and staple copies
-		if self.forceBind and self.stap_copies > 1:
-			print("Flag: Multiple staple copies useless when force binding, using only 1 staple copy.")
-			self.forceBind = False
-			self.paramFlag = True
-
-		### check force binding and misbinding
-		if self.forceBind and self.nmisBound > 0:
-			print("Flag: Misbinding useless when force binding, removing misbinding.")
-			self.nmisBound = 0
-			self.paramFlag = True
-
-		### check number of complementary factors
-		if self.nmisBond == 0 and self.ncompFactor > 1:
-			print("Flag: Since no misbinding, setting number of complementary factors to 1.")
-			self.ncompFactor = 1
-			self.paramFlag = True
-
-		### check number of complementary factors
-		if self.nmisBond > 0 and self.ncompFactor <= 1:
-			print("Flag: If including misbinding, number of complementary factors must be >1, setting to 2.")
-			self.ncompFactor = 2
-			self.paramFlag = True
-
-		### check end bridging
-		if self.bridgeEnds:
-			print("Flag: End bridging reactions do not work, proceed with caution.")
-			self.paramFlag = True
-
-		### check scaffold shift
+		### check scaffold shift compatibility with circular scaffold
 		if self.circularScaf and self.scaf_shift != 0:
 			print("Flag: If circular scaffold, scaffold should not be shifted (to reduce ambiguity), setting scaffold shift to 0.")
 			self.scaf_shift = 0
 			self.paramFlag = True
-	
+
+		### check staple copies compatibility with force binding
+		if self.forceBind and self.ncopy_stap > 1:
+			print("Flag: Multiple staple copies useless when force binding, using only 1 staple copy.")
+			self.forceBind = False
+			self.paramFlag = True
+
+		### check misbinding compatibility with force binding
+		if self.forceBind and self.misbinding:
+			print("Flag: Misbinding useless when force binding, removing misbinding.")
+			self.misbinding = False
+			self.paramFlag = True
+
+		### check sequence dependence compatibility with energy levels
+		if self.nlevel_U == 1 and self.seqDepHyb:
+			print("Flag: Sequence dependent hybridization requires more than 1 energy level, removing sequence dependence.")
+			self.seqDepHyb = False
+			self.paramFlag = True
+
+		### check misbinding compatibility with sequence dependence
+		if not self.seqDepHyb and self.misbinding:
+			print("Flag: Misbinding requires sequence dependent hybridization, removing misbinding.")
+			self.misbinding = False
+			self.paramFlag = True
+
+		### check temperature level compatibility with energy levels
+		if self.nlevel_U == 1 and self.nlevel_T > 1:
+			print("Flag: Temperature dependenct hybridization requires more than 1 energy level, setting temperature levels to 1.")
+			self.nlevel_T = 1
+			self.paramFlag = True
+
+		### check temperature levels compatibility with temperature
+		if self.T_init != self.T_final and self.nlevel_T == 1:
+			print("Flag: Temperature ramps require more than 1 hybridization temperature level, setting final temperature to initial.")
+			self.T_final = self.T_init
+			self.paramFlag = True
+
+		### check temperature levels compatibility with temperature
+		if self.T_init == self.T_final and self.nlevel_T > 1:
+			print("Flag: No need for multiple hybridization temperature levels for isothermal simulations, setting temperature levels to 1.")
+			self.nlevel_T = 1
+			self.paramFlag = True
+
+		### check energy levels compatibility with temperature and sequence dependence
+		if self.T_init == self.T_final and not self.seqDepHyb and self.nlevel_U > 1:
+			print("Flag: No need for multiple hybridization energy levels for isothermal simulations without sequence dependence, setting energy levels to 1.")
+			self.nlevel_U = 1
+			self.paramFlag = True
+
+		### check relaxation compatibility with start bound
+		if self.startBound and self.nstep_relax > 0:
+			print("Flag: Relaxation can cause errors when starting bound, removing relaxation stage.")
+			self.nstep_relax = 0
+			self.paramFlag = True
+
+		### for nice output
+		if self.paramFlag:
+			print("")
+
 
 	### record values
-	def record(self, paramsFile, rseeds, rseed_mis):
+	def record(self, paramsFile, rseeds, rseeds_seq):
 		with open(paramsFile, 'w') as f:
 
 			f.write("## Parameters\n")
@@ -109,26 +127,42 @@ class parameters:
 			f.write(f"dump_every        {self.dump_every:0.0f}\n")
 			f.write(f"dt [ns]           {self.dt}\n")
 			f.write(f"dbox [nm]         {self.dbox:0.2f}\n")
-			f.write(f"stap_copies       {self.stap_copies}\n")
+			f.write(f"T_init [C]        {self.T_init}\n")
+			f.write(f"T_final [C]       {self.T_final}\n")
+			f.write(f"T_relax [C]       {self.T_relax}\n")
+			f.write(f"ncopy_stap        {self.ncopy_stap}\n")
 			f.write(f"circularScaf      {self.circularScaf}\n")
 			f.write(f"scaf_shift        {self.scaf_shift}\n")
 			f.write(f"reserveStap       {self.reserveStap}\n")
 			f.write(f"forceBind         {self.forceBind}\n")
 			f.write(f"startBound        {self.startBound}\n")
-			f.write(f"nmisBond          {self.nmisBond}\n")
-			f.write(f"ncompFactor       {self.ncompFactor}\n")
-			f.write(f"optCompFactors    {self.optCompFactors}\n")
-			f.write(f"optCompEfunc      {self.optCompEfunc}\n")
-			f.write(f"dehyb             {self.dehyb}\n")
-			f.write(f"T [K]             {self.T}\n")
-			f.write(f"T_relax [K]       {self.T_relax}\n")
-			f.write(f"U_hyb [kcal]      {self.U_hyb/6.96:0.2f}\n\n")
+			f.write(f"seqDepHyb         {self.seqDepHyb}\n")
+			f.write(f"misbinding        {self.misbinding}\n")
+			f.write(f"nlevel_U          {self.nlevel_U}\n")
+			f.write(f"nlevel_T          {self.nlevel_T}\n")
+
+			f.write(f"U_hyb [kcal]      {self.U_hyb:0.2f}")
+			if self.nlevel_U > 1 or self.nlevel_T > 1:
+				f.write(" (unused)")
+			f.write("\n")
+
+			f.write(f"U_hyb_max [kcal]  {self.U_hyb_max:0.2f}")
+			if self.nlevel_U == 1:
+				f.write(" (unused)")
+			f.write("\n")
+
+			f.write(f"U_hyb_min [kcal]  {self.U_hyb_min:0.2f}")
+			if self.nlevel_U == 1:
+				f.write(" (unused)")
+			f.write("\n")
+
+			f.write(f"U_mis_min [kcal]  {self.U_mis_min:0.2f}")
+			if not self.misbinding:
+				f.write(" (unused)")
+			f.write("\n\n")
 			
 			f.write("## Random Seeds\n")
-			f.write(f"rseed             {ars.compressSeqArr(rseeds)}\n")
-			if rseed_mis is None:
-				f.write(f"rseed_mis         {ars.compressSeqArr(rseeds)}")
-			else:
-				f.write(f"rseed_mis         {rseed_mis}")
+			f.write(f"rseeds            {ars.compressArr(rseeds)}\n")
+			f.write(f"rseeds_seq        {ars.compressArr(rseeds_seq)}")
 
 

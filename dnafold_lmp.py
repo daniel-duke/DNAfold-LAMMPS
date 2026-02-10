@@ -3,12 +3,6 @@ import utils
 import utilsLocal
 import parameters
 import numpy as np
-from scipy.optimize import minimize
-from scipy.optimize import differential_evolution
-from scipy.optimize import brentq
-from collections import Counter
-import pickle
-import itertools
 import argparse
 import copy
 import json
@@ -28,7 +22,8 @@ import os
 
 ## To Do
 # add cpu thermo output
-# distinguish comm cutoff from force cutoff
+# distinguish comm cutoff from pair cutoff
+# change bead mass to attograms, adjust time step accordingly
 
 
 ################################################################################
@@ -48,21 +43,26 @@ def main():
 		simType = "experiment"		# prepended to desID to get name of output folder within standard location
 		rstapTag = None				# tag for reserved staples file (None for not reserving staples)
 		confTag = None				# if starting bound, tag for oxDNA configuration file (None for caDNAno positions)
-		rseed = 1					# random seed, used for initializing positions and LAMMPS thermostat, also used for naming simulation folders
 		nsim = 1					# number of simulations, starting with given random seed and incrementing by 1 for each simulation
+		rseed = 1					# random seed, used for initializing staple positions and LAMMPS thermostat, also used for naming simulation folders
+		rseed_seq = 1				# random seed for sequence (None to match general random seed)
 
 		### choose parameters
 		nstep			= 1E7		# steps		- number of production steps
 		nstep_relax		= 1E5		# steps		- number of relaxation steps
 		dump_every		= 1E4		# steps		- number of steps between positions dumps
 		dbox			= 40		# nm		- periodic boundary diameter
-		stap_copies		= 1 		# int		- number of copies for each staple
-		circularScaf	= False		# bool		- whether the scaffold is circular
+		T_init			= 60		# C			- initial temperature
+		T_final			= 20		# C			- final temperature
+		ncopy_stap		= 1 		# int		- number of copies for each staple
+		circularScaf	= True		# bool		- whether the scaffold is circular
 		scaf_shift		= 0			# int		- if linear scaffold, bead shift for cut location (3' end chasing 5' end)
 		forceBind		= False		# bool		- whether to force hybridization (not applied if >1 staple copies)
 		startBound		= False		# bool		- whether to start at caDNAno positions
-		nmisBond		= 0			# int		- number of misbinding levels (0 for no misbinding)
-		rseed_mis 		= 1			# int		- random seed for misbinding (None to match general random seed)
+		seqDepHyb		= True		# bool		- whether to use sequence dependent hybridization energies
+		misbinding		= False		# bool		- whether to include misbinding (only scaf-stap currently)
+		nlevel_U		= 6			# int		- number of hybridization energy levels
+		nlevel_T		= 5			# int		- number of temperatures at which to define hybridization energy
 
 		### get input files
 		cadFile = utilsLocal.getCadFile(desID)
@@ -70,17 +70,18 @@ def main():
 		oxFiles = utilsLocal.getOxFiles(desID, confTag) if confTag is not None else None
 
 		### set parameters
-		cadFile, rstapFile, oxFiles, p = readInput(None, rseed, cadFile, rstapFile, oxFiles, nstep, nstep_relax, dump_every, dbox, stap_copies, circularScaf, scaf_shift, forceBind, startBound, nmisBond, rseed_mis)
-		
+		cadFile, rstapFile, oxFiles, p = readInput(None, cadFile, rstapFile, oxFiles, nstep, nstep_relax, dump_every, dbox, T_init, T_final, ncopy_stap, circularScaf, scaf_shift, forceBind, startBound, seqDepHyb, misbinding, nlevel_U, nlevel_T)
+
+		### set random seeds
+		rseeds = np.arange(rseed,rseed+nsim)
+		rseeds_seq = [rseed_seq]*nsim if rseed_seq is not None else rseeds
+
 		### set output folder
 		outFold = utilsLocal.getSimHomeFold(desID, simTag, simType)
 		ars.createSafeFold(outFold)
 
 		### set simulation folders
-		outSimFolds = utilsLocal.writeCopies(outFold, p.rseed, nsim)
-
-		### set random seeds
-		rseeds = np.arange(rseed,rseed+nsim)
+		outSimFolds = utilsLocal.writeCopies(outFold, rseeds, rseeds_seq)
 
 		### copy design files to output folder
 		outCadFile = outFold + desID + ".json"
@@ -97,82 +98,62 @@ def main():
 		parser.add_argument('--inFile',		type=str,	required=True,	help='name of input file, which contains file names and parameters')
 		parser.add_argument('--copiesFile',	type=str,	default=None,	help='name of copies file (first column - simulation folder names; second (optional) column - random seeds)')
 		parser.add_argument('--simFold',	type=str,	default=None,	help='name of simulation folder, only used if no copies file, defaults to current folder')
-		parser.add_argument('--rseed',		type=int,	default=None,	help='random seed, for initializing positions and LAMMPS thermostat, only used if copies file does not contain random seeds')
-		
+		parser.add_argument('--rseed',		type=int,	default=None,	help='random seed for initializing staple positions and LAMMPS thermostat, only used if copies file does not contain random seeds')
+		parser.add_argument('--rseed_seq',	type=int,	default=None,	help='random seed for sequence, used only if copies file does not contain sequence random seeds')
+
 		### set arguments
 		args = parser.parse_args()
 		inFile = args.inFile
 		copiesFile = args.copiesFile
 		simFold = args.simFold
 		rseed = args.rseed
+		rseed_seq = args.rseed_seq
 
 		### set parameters
-		cadFile, rstapFile, oxFiles, p = readInput(inFile, rseed)
+		cadFile, rstapFile, oxFiles, p = readInput(inFile)
+
+		### set random seeds
+		rseeds, rseeds_seq = utils.getRseeds(copiesFile, rseed, rseed_seq)
 
 		### set output folder
 		outFold = "./"
 
 		### set simulation folders
 		outSimFolds, nsim = utils.getSimFolds(copiesFile, simFold)
-
-		### set random seeds
-		rseeds = utils.getRseeds(copiesFile, rseed)
 		
 
 ################################################################################
 ### Heart
 
 	### read caDNAno file and build DNAfold model
-	strands, backbone_neighbors, complements, is_crossover, p = buildDNAfoldModel(cadFile, p)
-	complements, is_crossover = shiftScaffold(complements, is_crossover, p)
-	
+	strands, backbone_neighbors, complements, is_half_bead, is_crossover, p = buildDNAfoldModel(cadFile, p)
+	complements, is_half_bead, is_crossover = shiftScaffold(complements, is_half_bead, is_crossover, p)
+
 	### read reserved staples file
 	is_reserved_strand = readRstap(rstapFile, p)
 
-	### calculate complementary factors
-	comp_factors, mis_d2_cuts = calcCompFactors(complements, p)
-
 	### record parameters
 	paramsFile = outFold + "parameters.txt"
-	p.record(paramsFile, rseeds, rseed_mis)
+	p.record(paramsFile, rseeds, rseeds_seq)
 
-	### record misbinding cutoffs and energies
-	outMisFile = outFold + "misbinding.txt"
-	writeMisbinding(outMisFile, mis_d2_cuts, p)
-	
 	### loop over simulations
 	for i in range(nsim):
 
-		### adjust random seed
+		### set random seeds
 		p.rseed = rseeds[i]
 		p.rng = np.random.default_rng(p.rseed)
-
-		### adjust misbinding random seed
-		if rseed_mis == None:
-			p.rseed_mis = rseeds[i]
-			p.rng_mis = np.random.default_rng(p.rseed_mis)
+		p.rng_seq = np.random.default_rng(rseeds_seq[i])
 
 		### create simulation folder
 		outSimFold = outSimFolds[i]; print()
 		ars.createSafeFold(outSimFold)
 
 		### write geometry files
-		r, nhyb, nangle = composeGeo(outSimFold, strands, backbone_neighbors, complements, is_crossover, is_reserved_strand, comp_factors, cadFile, oxFiles, p)
+		r, nhyb, nangle = composeGeo(outSimFold, strands, backbone_neighbors, complements, is_half_bead, is_crossover, is_reserved_strand, cadFile, oxFiles, p)
 		composeGeoVis(outSimFold, strands, backbone_neighbors, r, p)
 
-		### create reaction folder
-		outReactFold = outSimFold + "react/"
-		ars.createEmptyFold(outReactFold)
-
-		### write react files
-		nreact_bondHyb = writeReactHybBond(outReactFold, mis_d2_cuts, p)
-		nreact_bondMis = 0 #writeReactMisBond(outReactFold, mis_d2_cuts, p)
-		nreact_angleAct = writeReactAngleAct(outReactFold, backbone_neighbors, complements, is_crossover, p)
-		nreact_angleDeact = 0 #writeReactAngleDeact(outReactFold, backbone_neighbors, complements, is_crossover, p)
-		nreact_bridge, nreact_unbridge = 0,0 #writeReactBridge(outReactFold, backbone_neighbors, complements, is_crossover, p)
-
 		### write lammps input file
-		writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_angleAct, nreact_angleDeact, nreact_bridge, nreact_unbridge, p)
+		writeInput(outSimFold, complements, is_half_bead, nhyb, nangle, p)
 
 	### reminder of any flags
 	if p.paramFlag:
@@ -184,14 +165,14 @@ def main():
 ### File Handlers
 
 ### read input file
-def readInput(inFile=None, rseed=1, cadFile=None, rstapFile=None, oxFiles=None, nstep=None, nstep_relax=1E5, dump_every=1E4, dbox=None, stap_copies=1, circularScaf=True, scaf_shift=0, forceBind=False, startBound=False, nmisBond=0, rseed_mis=1):
+def readInput(inFile=None, cadFile=None, rstapFile=None, oxFiles=None, nstep=None, nstep_relax=1E5, dump_every=1E4, dbox=None, T_init=25, T_final=25, ncopy_stap=1, circularScaf=True, scaf_shift=0, forceBind=False, startBound=False, seqDepHyb=False, misbinding=False, nlevel_U=1, nlevel_T=1):
 
 	### set oxDNA files
 	topFile = oxFiles[0] if oxFiles is not None else None
 	confFile = oxFiles[1] if oxFiles is not None else None
 
 	### list keys that can have 'None' as their final value
-	allow_none_default = {'rstapFile','topFile','confFile','rseed_mis'}
+	allow_none_default = {'rstapFile','topFile','confFile'}
 
 	### define parameters with their default values
 	param_defaults = {
@@ -204,33 +185,31 @@ def readInput(inFile=None, rseed=1, cadFile=None, rstapFile=None, oxFiles=None, 
 		'dump_every': 		dump_every,		# steps			- number of steps between positions dumps
 		'dt': 				0.01,			# ns			- integration time step
 		'dbox': 			dbox,			# nm			- periodic boundary diameter (required)
-		'stap_copies': 		stap_copies,	# int			- number of copies for each staple
+		'T_init':			T_init,			# C				- initial temperature
+		'T_final':			T_final,		# C 			- final temperature
+		'T_relax':			200,			# C				- temperature for relaxation (if starting bound, automatically set to initial temperature)
+		'ncopy_stap': 		ncopy_stap,		# int			- number of copies for each staple
 		'circularScaf':		circularScaf,	# bool			- whether the scaffold is circular
 		'scaf_shift':		scaf_shift,		# int			- if linear scaffold, bead shift for cut location (3' end chasing 5' end)
 		'forceBind': 		forceBind,		# bool			- whether to force hybridization (not applied if >1 staple copies)
-		'startBound': 		startBound,		# bool			- whether to start at caDNAno positions
-		'nmisBond': 		nmisBond,		# int			- number of misbinding levels (0 for no misbinding)
-		'ncompFactor':		2,				# int			- number of complementary factors (set to 1 if no misbinding)
-		'optCompFactors': 	False,			# bool			- whether to optimize complementary factors for misbinding
-		'optCompEfunc': 	False,			# bool			- whether to optimize energy function for misbinding
-		'rseed_mis': 		rseed_mis,		# int			- random seed for misbinding (None to match general random seed)
-		'bridgeEnds':		False,			# bool			- whether to include end bridging reactions (if applicable)
-		'dehyb': 			False,			# bool			- whether to include dehybridization reactions
+		'startBound': 		startBound,		# bool			- whether to start at caDNAno (or oxDNA, if files provided) positions
+		'seqDepHyb': 		seqDepHyb,		# bool			- whether to use sequence dependent hybridization energies
+		'misbinding':		misbinding,		# bool			- whether to include misbinding (only scaf-stap currently)
+		'nlevel_U':			nlevel_U,		# int			- number of temperatures at which to define hybridization energy
+		'nlevel_T':			nlevel_T,		# int			- number of hybridization energy levels
 		'debug': 			True,			# bool			- whether to include debugging output
-		'T':				300,			# K				- temperature
-		'T_relax':			600,			# K				- temperature for relaxation (set to 300 if starting bound)
-		'r_h_bead':			1.28,			# nm			- hydrodynamic radius of single bead
-		'visc':				0.8472,			# mPa/s			- viscosity (units equivalent to pN*ns/nm^2) (default value for 300K)
+		'nnt_bead':			8,				# int			- number of nucleotides per bead
 		'sigma':			2.14,			# nm			- WCA distance parameter
 		'epsilon':			4.0,			# kcal/mol		- WCA energy parameter
 		'r12_eq':			2.72,			# nm			- equilibrium bead separation
 		'k_x': 				120.0,			# kcal/mol/nm2	- backbone spring constant (standard definition)
-		'r12_cut_hyb':		2.0,			# nm			- hybridization potential cutoff radius
-		'U_hyb':			10.0,			# kcal/mol		- depth of hybridization potential
-		'U_mis_max':		12.0,			# kcal/mol		- strongest magnitude of misbinding energy allowed
-		'U_mis_min':		6.0,			# kcal/mol		- weakest magnitude of misbinding energy to consider
-		'U_mis_shift':		2.0,			# kcal/mol		- energy shift towards weaker misbinding
 		'dsLp': 			50.0,			# nm			- persistence length of dsDNA
+		'r12_cut_hyb':		2.0,			# nm			- hybridization potential cutoff radius
+		'U_hyb':			10.0,			# kcal/mol		- default depth of hybridization potential
+		'U_hyb_max':		14.0,			# kcal/mol		- strongest magnitude of hybridization energy allowed
+		'U_hyb_min':		4.0,			# kcal/mol		- weakest magnitude of hybridization energy to consider
+		'U_mis_min':		6.0,			# kcal/mol		- weakest magnitude of hybridization energy to consider
+		'salt':				1.0,			# M				- salt concentration (only affects hybridization energy calculation)
 	}
 
 	### define types for each parameter
@@ -244,33 +223,31 @@ def readInput(inFile=None, rseed=1, cadFile=None, rstapFile=None, oxFiles=None, 
 		'dump_every':		lambda x: int(float(x)),
 		'dt':				float,
 		'dbox':				float,
-		'stap_copies':		int,
+		'T_init':			float,
+		'T_final':			float,
+		'T_relax':			float,
+		'ncopy_stap':		int,
 		'circularScaf':		lambda x: x.lower() == 'true',
 		'scaf_shift':		int,
 		'forceBind':		lambda x: x.lower() == 'true',
 		'startBound':		lambda x: x.lower() == 'true',
-		'nmisBond':			int,
-		'ncompFactor':		int,
-		'optCompFactors':	lambda x: x.lower() == 'true',
-		'optCompEfunc':		lambda x: x.lower() == 'true',
-		'rseed_mis':		int,
-		'bridgeEnds':		lambda x: x.lower() == 'true',
-		'dehyb':			lambda x: x.lower() == 'true',
+		'seqDepHyb':		lambda x: x.lower() == 'true',
+		'misbinding':		lambda x: x.lower() == 'true',
+		'nlevel_U':			int,
+		'nlevel_T':			int,
 		'debug':			lambda x: x.lower() == 'true',
-		'T':				float,
-		'T_relax':			float,
-		'r_h_bead':			float,
-		'visc':				float,
+		'nnt_bead':			int,
 		'sigma':			float,
 		'epsilon':			float,
 		'r12_eq':			float,
 		'k_x':				float,
+		'dsLp':				float,
 		'r12_cut_hyb':		float,
 		'U_hyb':			float,
-		'U_mis_max':		float,
+		'U_hyb_max':		float,
+		'U_hyb_min':		float,
 		'U_mis_min':		float,
-		'U_mis_shift':		float,
-		'dsLp':				float,
+		'salt':				float,
 	}
 
 	### store parsed parameters
@@ -337,16 +314,9 @@ def readInput(inFile=None, rseed=1, cadFile=None, rstapFile=None, oxFiles=None, 
 	elif confFile is not None:
 		print("Flag: oxDNA configuration file given without topology file, not using.")
 
-	### edit default if no misbinding
-	if params['nmisBond'] == 0:
-		params['ncompFactor'] = 1
-
 	### edit default if starting bound
 	if params['startBound'] == True:
-		params['T_relax'] = 300
-
-	### add random seed
-	params['rseed'] = rseed
+		params['T_relax'] = params['T_init']
 
 	### convert into parameters class and return
 	p = parameters.parameters(params)
@@ -373,17 +343,20 @@ def readRstap(rstapFile, p):
 
 
 ### write lammps geometry file, for simulation
-def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_crossover, is_reserved_strand, comp_factors, cadFile, oxFiles, p):
+def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_half_bead, is_crossover, is_reserved_strand, cadFile, oxFiles, p):
 	print("Writing simulation geometry file...")
 
 	### initailize positions
 	if p.startBound:
 		stap_offset = 0.01
+		if sum(is_half_bead) > 0:
+			print("Error: Cannot start bound with half beads.")
+			sys.exit()
 		if oxFiles is not None:
 			r = utils.initPositionsOxDNA(cadFile, oxFiles[0], oxFiles[1])[0]
 		else:
 			r = utils.initPositionsCaDNAno(cadFile)[0]
-		for bi in range(p.n_scaf,p.stap_copies*p.n_stap):
+		for bi in range(p.n_scaf,p.nbead):
 			r[bi] += stap_offset*ars.randUnitVec(rng=p.rng)
 		if p.reserveStap:
 			r = randomStapPositions(r, strands, is_reserved_strand, p)
@@ -393,12 +366,16 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_crossove
 	### initialize
 	molecules = np.ones(p.nbead,dtype=int)
 	types = np.ones(p.nbead,dtype=int)
-	hyb_status = np.zeros(p.nbead,dtype=int)
+	size = 2*np.ones(p.nbead,dtype=float)
+	hyb_status = np.zeros(p.nbead,dtype=float)
 	bonds = np.zeros((0,3),dtype=int)
 	angles = np.zeros((0,4),dtype=int)
 
+	### adjustments for all beads
+	size[is_half_bead] = 1
+
 	### adjustments for staples
-	for ci in range(p.stap_copies):
+	for ci in range(p.ncopy_stap):
 		for obi in range(p.n_scaf,p.n_ori):
 			rbi = obi + ci*p.n_stap
 			molecules[rbi] = strands[obi] + ci*(p.nstrand-1) + 1
@@ -419,11 +396,11 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_crossove
 		bonds = np.append(bonds,[[1,p.n_scaf,1]],axis=0)
 
 	### staple backbone bonds
-	for ci in range(p.stap_copies):
+	for ci in range(p.ncopy_stap):
 		for obi in range(p.n_scaf,p.n_ori):
 			if backbone_neighbors[obi][1] != -1:
 				if is_reserved_strand[strands[obi]] and not (p.startBound or p.forceBind):
-					type = 3 + p.nmisBond
+					type = 2 + p.nlevel_U
 				else:
 					type = 1
 				atom1 = obi + ci*p.n_stap + 1
@@ -433,24 +410,37 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_crossove
 	### hybridization bonds
 	nhyb = 0
 	for bi in range(p.n_scaf):
-		if complements[bi] != -1:
+		for comp in complements[bi]:
 			nhyb += 1
-			if not is_reserved_strand[strands[complements[bi]]] and (p.forceBind or p.startBound):
+			if not is_reserved_strand[strands[comp]] and (p.forceBind or p.startBound):
 				type = 2
-				atom1 = bi + p.nbead + p.n_scaf + 1
-				atom2 = complements[bi] + 1
+				atom1 = bi + 1
+				atom2 = comp + 1
 				bonds = np.append(bonds,[[type,atom1,atom2]],axis=0)
-				hyb_status[bi] = 1
+				min_size = min([size[bi],size[comp]])
+				hyb_status[bi] += min_size
+				hyb_status[comp] += min_size
+
+	### half bonds
+	for bi in range(p.nbead):
+		if len(complements[bi]) > 2 and hyb_status[bi] == 2:
+			type = 2 + p.nlevel_U
+			atom1 = complements[bi][0] + 1
+			atom2 = complements[bi][1] + 1
+			bonds = np.append(bonds,[[type,atom1,atom2]],axis=0)
 
 	### angles
 	nangle = 0
 	for bi in range(p.n_scaf):
-		bi_5p,bi_3p = getAssembledNeighbors(bi, backbone_neighbors, complements, p)
+		bi_5p = backbone_neighbors[bi][0]
+		bi_3p = backbone_neighbors[bi][1]
 		if bi_5p != -1 and bi_3p != -1:
-			if complements[bi_5p] != -1 and complements[bi] != -1 and complements[bi_3p] != -1:
+			if len(complements[bi_5p]) and len(complements[bi]) and len(complements[bi_3p]):
 				nangle += 1
 				if p.startBound or p.forceBind:
-					if not is_reserved_strand[strands[complements[bi_5p]]] and not is_reserved_strand[strands[complements[bi]]] and not is_reserved_strand[strands[complements[bi_3p]]]:
+					if (not any([ is_reserved_strand[strands[comp]] for comp in complements[bi_5p] ]) and
+						not any([ is_reserved_strand[strands[comp]] for comp in complements[bi] ]) and
+						not any([ is_reserved_strand[strands[comp]] for comp in complements[bi_5p] ]) ):
 						if p.circularScaf or (bi != 0 and bi != p.n_scaf-1):
 							type = is_crossover[bi] + 1
 							atom1 = bi_5p +  1
@@ -462,16 +452,16 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_crossove
 	r = np.vstack([r,np.zeros(3)])
 	molecules = np.append(molecules,0)
 	types = np.append(types,3)
-	comp_factors = np.vstack([comp_factors,np.zeros(p.ncompFactor)])
+	size = np.append(size,0)
 	hyb_status = np.append(hyb_status,0)
+	is_crossover = np.append(is_crossover,0)
 
 	### compile extras
-	extras = np.column_stack((comp_factors,hyb_status))
-	e_precision = [4]*p.ncompFactor + [0]
+	extras = np.column_stack((size,hyb_status,is_crossover))
 
 	### write geometry file
 	outGeoFile = outSimFold + "geometry.in"
-	ars.writeGeo(outGeoFile, p.dbox, r, molecules, types, bonds, angles, nbondType=3+p.nmisBond, nangleType=2, extras=extras, x_precision=4, e_precision=e_precision)
+	ars.writeGeo(outGeoFile, p.dbox, r, molecules, types, bonds, angles, nbondType=2+p.nlevel_U, nangleType=2, extras=extras, x_precision=4, e_precision=0)
 
 	### return positions (without dummy atom)
 	r = r[0:p.nbead]
@@ -487,7 +477,7 @@ def composeGeoVis(outSimFold, strands, backbone_neighbors, r, p):
 	bonds = np.zeros((0,3),dtype=int)
 
 	### compile atom information
-	for ci in range(p.stap_copies):
+	for ci in range(p.ncopy_stap):
 		for obi in range(p.n_scaf,p.n_ori):
 			rbi = obi + ci*p.n_stap
 			molecules[rbi] = strands[obi] + ci*(p.nstrand-1) + 1
@@ -505,7 +495,7 @@ def composeGeoVis(outSimFold, strands, backbone_neighbors, r, p):
 		bonds = np.append(bonds,[[1,p.n_scaf,1]],axis=0)
 
 	### staple backbone bonds
-	for ci in range(p.stap_copies):
+	for ci in range(p.ncopy_stap):
 		for obi in range(p.n_scaf,p.n_ori):
 			if backbone_neighbors[obi][1] != -1:
 				type = 1
@@ -518,62 +508,53 @@ def composeGeoVis(outSimFold, strands, backbone_neighbors, r, p):
 	ars.writeGeo(outGeoFile, p.dbox, r, molecules, types, bonds)
 
 
-### write file that contains misbinding cutoffs
-def writeMisbinding(outMisFile, mis_d2_cuts, p):
-	if p.nmisBond == 0:
-		return
-	with open(outMisFile, 'w') as f:
-		for i in range(p.nmisBond):
-			U_hyb = p.U_mis_max - (i+0.5)*(p.U_mis_max-p.U_mis_min)/p.nmisBond - p.U_mis_shift
-			f.write(f"{mis_d2_cuts[i+1]:0.4f} {U_hyb/6.96:0.2f}\n")
-
-
 ### write input file for lammps
-def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_angleAct, nreact_angleDeact, nreact_bridge, nreact_unbridge, p):
+def writeInput(outSimFold, complements, is_half_bead, nhyb, nangle, p):
 	print("Writing input file...")
 
 	### computational parameters
-	verlet_skin				= 4		# nm			- width of neighbor list skin (= r12_cut - sigma)
+	verlet_skin				= 2		# nm			- width of neighbor list skin (force cut to neigh cut)
 	neigh_every				= 10	# steps			- how often to consider updating neighbor list
 	bond_res 				= 0.1	# nm			- distance between tabular bond interpolation points
-	react_every_bondHyb		= 1E2	# steps			- how often to check for new hybridization bonds
-	react_every_bondMis		= 1E4	# steps			- how often to check for misbinding
-	react_every_angleAct	= 1E4	# steps			- how often to check for new angles
-	react_every_angleDeact	= 1E2	# steps			- how often to check for removing angles
-	react_every_bondDehyb	= 1E2	# steps			- how often to check for removing hybridization bonds
-	react_every_bridge		= 1E2	# steps			- how often to check for bridge creation or destruction
-	r12_cut_react_hybBond	= 3		# nm			- cutoff radius for potential hybridization bonds
-	r12_cut_react_bridge	= 3		# nm			- cutoff radius for bridging reactions
-	comm_cut				= 12	# nm			- communication cutoff (relevant for parallelization)
+	react_every_bondPre		= 1E1	# steps			- how often to check for new pre bonds
+	react_every_bondHalf	= 1E1	# steps			- how often to check for new half bonds
+	react_every_bondHyb		= 1E1	# steps			- how often to check for new hybridization bonds
+	react_every_angleAct	= 1E2	# steps			- how often to check for new angles
+	react_every_angleLp		= 1E2	# steps			- how often to update angle stiffness
+	r12_cut_react_bondHyb	= 2		# nm			- cutoff radius for hybridization bonds
+	r12_cut_react_bondPre	= 4		# nm			- cutoff radius for pre bonds
+	dtheta_cut_react		= 30	# deg			- maximum angle deviation from equilibrium
+	k_theta_crossover		= 38	# kcal/mol/rad2	- maximum angle deviation from equilibrium
+	comm_cut				= 7		# nm			- communication cutoff
 	U_barrier_comm			= 10	# kcal/mol		- energy barrier to exceeding communication cutoff
 	F_forceBind				= 1		# kcal/mol/nm	- force to apply for forced binding
 
+	### calculated parameters
+	r12_cut_WCA = p.sigma*(2**(1/6))	# nm		- pairwise interaction force cutoff
+	gamma_t = 6*np.pi*0.8472*1.28		# ag/ns		- translational gamma
+
 	### check neighbor list cutoff
-	if p.r12_cut_WCA + verlet_skin < r12_cut_react_hybBond:
-		print("Flag: Hybridization reaction cutoff exceeds neighbor list cutoff.")
-	if p.r12_cut_WCA + verlet_skin < r12_cut_react_bridge:
-		print("Flag: Bridging cutoff exceeds neighbor list cutoff.")
+	if r12_cut_WCA + verlet_skin < r12_cut_react_bondPre:
+		print("Flag: Pre bond reaction cutoff exceeds neighbor list cutoff.")
 
 	### adjust comm_cut for forced binding
 	if p.forceBind:
 		comm_cut = int(np.sqrt(3)*p.dbox+1)
 
-	### number of bond dybridization reactions
-	nreact_bondDehyb = nreact_bondHyb
-	if not p.dehyb:
-		nreact_bondDehyb = 0
+	### calculate hybridization levels
+	if p.nlevel_U > 1:
+		U_hyb_levels = np.linspace(p.U_hyb_min, p.U_hyb_max, p.nlevel_U)
+	else:
+		U_hyb_levels = [ p.U_hyb ]
 
-	### write table for full hybridization bond
-	npoint_hybBond = writeHybBond(outSimFold, "hybFull", p.U_hyb, F_forceBind, comm_cut, U_barrier_comm, bond_res, p)
+	### write hybridization parameters file
+	writeHybParams(outSimFold, complements, is_half_bead, U_hyb_levels, p)
 
-	### write table for partial hybridization bonds
-	for i in range(p.nmisBond):
-		U_hyb = p.U_mis_max - (i+0.5)*(p.U_mis_max-p.U_mis_min)/p.nmisBond - p.U_mis_shift
-		writeHybBond(outSimFold, f"hybPart{i+1}", U_hyb, F_forceBind, comm_cut, U_barrier_comm, bond_res, p)
+	### write hybridization bond table
+	names_hybBond, npoint_hybBond = writeHybBonds(outSimFold, U_hyb_levels, F_forceBind, comm_cut, U_barrier_comm, bond_res, p)
 
-	### count digits
-	len_nrbM = len(str(nreact_bondMis))
-	len_nraH = len(str(nreact_angleAct))
+	### write persistence length parmaeters file
+	writeLpParams(outSimFold, p)
 
 	### open file
 	outLammpsFile = outSimFold + "lammps.in"
@@ -595,9 +576,7 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 		### read geometry data
 		f.write(
 			"## Geometry\n"
-			"fix extras      all property/atom")
-		for i in range(p.ncompFactor): f.write(f" d_CF{i+1}")
-		f.write(" i_HS\n"
+			"fix extras      all property/atom i_size i_hyb_status i_is_crossover\n"
 			"read_data       geometry.in fix extras NULL Extras &\n"
 			"                extra/bond/per/atom 10 &\n"
 			"                extra/angle/per/atom 10 &\n"
@@ -608,9 +587,9 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 			"## Parameters\n"
 		   f"neighbor        {verlet_skin:0.2f} bin\n"
 		   f"neigh_modify    every {int(neigh_every)}\n"
-		   f"pair_style      hybrid zero 0.0 lj/cut {p.r12_cut_WCA:0.2f}\n"
+		   f"pair_style      hybrid zero 0.0 lj/cut {r12_cut_WCA:0.2f}\n"
 			"pair_modify     pair lj/cut shift yes\n"
-		   f"pair_coeff      * * lj/cut {p.epsilon:0.2f} {p.sigma:0.2f} {p.r12_cut_WCA:0.2f}\n"
+		   f"pair_coeff      * * lj/cut {p.epsilon*6.96:0.2f} {p.sigma:0.2f} {r12_cut_WCA:0.2f}\n"
 		   f"pair_coeff      * 3 zero\n"
 			"special_bonds   lj 0.0 1.0 1.0\n"
 		   f"comm_modify     cutoff {comm_cut}\n")
@@ -618,34 +597,39 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 		### basic bonded interactions
 		f.write(
 		   f"bond_style      hybrid zero harmonic table linear {npoint_hybBond}\n"
-		   f"bond_coeff      1 harmonic {p.k_x/2:0.2f} {p.r12_eq:0.2f}\n"
-		   f"bond_coeff      2 table bond_hybFull.txt hybFull\n")
+		   f"bond_coeff      1 harmonic {p.k_x*6.96/2:0.2f} {p.r12_eq:0.2f}\n")
 
 		### misbinding bonds
-		for i in range(p.nmisBond): f.write(
-		   f"bond_coeff      {i+3} table bond_hybPart{i+1}.txt hybPart{i+1}\n")
+		for i in range(p.nlevel_U): f.write(
+		   f"bond_coeff      {i+2} table hyb_bonds.txt {names_hybBond[i]}\n")
 
 		### dummy bond (for reserved staples)
 		f.write(
-		   f"bond_coeff      {p.nmisBond+3} zero\n")
+		   f"bond_coeff      {p.nlevel_U+2} zero\n")
 
 		### angled interactions
 		f.write(
 		   f"angle_style     harmonic\n"
-		   f"angle_coeff     1 {p.k_theta/2:0.2f} 180\n"
-		   f"angle_coeff     2 {p.k_theta/2:0.2f} 90\n")
+			"angle_coeff     1 0 180\n"
+		   f"angle_coeff     2 {k_theta_crossover:0.2f} 90\n")
 
 		### group atoms
 		f.write(
 		   f"group           real id <= {p.nbead}\n"
 			"group           scaf type 1\n"
 			"group           stap type 2\n"
-		   f"thermo          {int(p.dump_every*10)}\n\n")
+		   f"thermo          {int(p.dump_every*10)}\n")
+
+		### temperature
+		if p.T_final == p.T_init: f.write(
+		   f"variable        T equal {p.T_init+273.15}\n\n")
+		else: f.write(
+		   f"variable        T equal ramp({p.T_init+273.15},{p.T_final+273.15})\n\n")
 
 		### relax everything
 		if p.nstep_relax > 0: f.write(
 			"## Relaxation\n"
-		   f"fix             tstat1 real langevin {p.T} {p.T} {1/p.gamma_t:0.4f} {p.rseed}\n"
+		   f"fix             tstat1 real langevin {p.T_relax+273.15} {p.T_init+273.15} {1/gamma_t:0.4f} {p.rseed}\n"
 			"fix             tstat2 real nve\n"
 		   f"timestep        {p.dt}\n"
 		   f"run             {int(p.nstep_relax)}\n"
@@ -656,15 +640,18 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 		### reactions
 		f.write(
 			"## Reactions\n"
-		   f"fix             react1 all dnafold/bond/hyb {int(react_every_bondHyb)} scaf stap 2 {r12_cut_react_hybBond:.2f} d_CF1 0.0 i_HS\n"
-		   f"fix             react2 scaf dnafold/angle/hyb {int(react_every_angleAct)} 1 i_HS\n\n")
+		   f"fix             dna1 all dnafold/bond/pre {int(react_every_bondPre)} {r12_cut_react_bondPre:.2f} {p.nlevel_U+2} hyb_params.txt v_T\n"
+		   f"fix             dna2 all dnafold/bond/half {int(react_every_bondHalf)} {r12_cut_react_bondPre:.2f} {p.nlevel_U+2} \n"
+		   f"fix             dna3 all dnafold/bond/hyb {int(react_every_bondHyb)} {r12_cut_react_bondHyb:.2f} {p.nlevel_U+2} hyb_params.txt v_T\n"
+		   f"fix             dna4 scaf dnafold/angle/hyb {int(react_every_angleAct)} {dtheta_cut_react}\n"
+		   f"fix             dna5 scaf dnafold/angle/lp {int(react_every_angleLp)} {p.r12_eq:0.2f} lp_params.txt v_T\n\n")
 	
 		### binding updates
 		f.write(
 			"## Updates\n"
 			"compute         bond_energies all bond/local engpot\n"
 			"compute         angle_energies all angle/local eng\n"
-		   f"fix             bond_hist all ave/histo {int(p.dump_every)} 1 {int(p.dump_every)} {-int(p.U_hyb)} -1E-6 1 c_bond_energies mode vector\n"
+		   f"fix             bond_hist all ave/histo {int(p.dump_every)} 1 {int(p.dump_every)} {-U_hyb_levels[-1]*6.96:.2f} -1E-6 1 c_bond_energies mode vector\n"
 		   f"fix             angle_hist all ave/histo {int(p.dump_every)} 1 {int(p.dump_every)} 1E-6 1E6 1 c_angle_energies mode vector\n"
 			"variable        hyb_count equal f_bond_hist[1]\n"
 			"variable        angle_count equal f_angle_hist[1]\n"
@@ -681,17 +668,19 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 			"compute         compDB1 all bond/local dist engpot\n"
 			"compute         compDB2 all property/local btype batom1 batom2\n"
 		   f"dump            dumpDB all local {int(p.dump_every)} dump_bonds.dat index c_compDB1[1] c_compDB1[2] c_compDB2[1] c_compDB2[2] c_compDB2[3] \n"
-			"dump_modify     dumpDB append yes\n"
+			"dump_modify     dumpDB sort 4 append yes\n"
 			"compute         compDA1 all angle/local theta eng\n"
 			"compute         compDA2 all property/local atype aatom1 aatom2 aatom3\n"
 		   f"dump            dumpDA all local {int(p.dump_every)} dump_angles.dat index c_compDA1[1] c_compDA1[2] c_compDA2[1] c_compDA2[2] c_compDA2[3] c_compDA2[4]\n"
-			"dump_modify     dumpDA append yes\n")
+			"dump_modify     dumpDA sort 4 append yes\n"
+		   f"dump            dumpDH all custom {int(p.dump_every)} dump_hyb_status.dat id i_size i_hyb_status\n"
+			"dump_modify     dumpDH sort id\n\n")
 
 		### production
 		f.write(
 			"## Production\n"
-		   f"fix             tstat1 real langevin {p.T} {p.T} {1/p.gamma_t:0.4f} {p.rseed}\n"
-			"fix             tstat2 real nve\n"
+		   f"fix             tstat real langevin {p.T_init+273.15} {p.T_final+273.15} {1/gamma_t:0.4f} {p.rseed}\n"
+			"fix             move real nve\n"
 		   f"timestep        {p.dt}\n"
 		   f"dump            dumpT real custom {int(p.dump_every)} trajectory.dat id mol xs ys zs\n"
 			"dump_modify     dumpT sort id append yes\n"
@@ -704,989 +693,137 @@ def writeInput(outSimFold, nhyb, nangle, nreact_bondHyb, nreact_bondMis, nreact_
 			"write_data      restart_geometry.out\n\n")
 
 
-### write reaction files for bond hybridization
-def writeReactHybBond(outReactFold, mis_d2_cuts, p):
-	print("Writing bond hyb/dehyb react files...")
-
-	### no reactions necessary for forced binding with no reserved staples
-	if p.forceBind and not p.reserveStap:
-		return 0
-
-	### template description
-	# central scaffold, complimentary central staple, flanking scaffolds
-	# initiated by central scaffold and staple (0 and 1)
-	# one template always used, second template for linear scaffolds
-
-	### fragment description
-	# 1 - central scaffold, used to: (for hyb) ensure full or parital complimentarity, (for dehyb) ensure angle deactivation
-	# 2 - central staple, used to: (for hyb) ensure full or partial complimentarity, (for hyb) ensure unbound hyb status, set hyb status with custom charges
-	# 3 - flanking staple 1, used to: (for dehyb) ensure angle deactivation
-	# 4 - flanking staple 2 (if present), used to: (for dehyb) ensure angle deactivation
-
-	### initialize templates
-	atoms_all = []
-	bonds_all = []
-	edges_all = []
-	frags_all = []
-
-	### whole bead
-	atoms = [ [4,-1,0], [1,-1,1], [3,0,2] ]
-	bonds = [ [2,0,2] ]
-	edges = [ 1, 2 ]
-	frags = [ [0], [1], [2] ]
-	atoms_all.append(atoms)
-	bonds_all.append(bonds)
-	edges_all.append(edges)
-	frags_all.append(frags)
-
-	### half bead, 0 flank
-	atoms = [ [4,-1,0], [1,-1,1], [3,0,2], [1,-1,3] ]
-	bonds = [ [2,0,2], [1,0,3] ]
-	edges = [ 2, 3 ]
-	frags = [ [0], [1], [2] ]
-	atoms_all.append(atoms)
-	bonds_all.append(bonds)
-	edges_all.append(edges)
-	frags_all.append(frags)
-
-	### half bead, 1 flank
-	atoms = [ [4,-1,0], [1,-1,1], [3,0,2], [1,-1,3], [1,-1,4] ]
-	bonds = [ [2,0,2], [1,0,3], [0,1,4] ]
-	edges = [ 2, 3, 4 ]
-	frags = [ [0], [1], [2] ]
-	atoms_all.append(atoms)
-	bonds_all.append(bonds)
-	edges_all.append(edges)
-	frags_all.append(frags)
-
-	### half bead, 2 flank
-	atoms = [ [4,-1,0], [1,-1,1], [3,0,2], [1,-1,3], [1,-1,4], [1,-1,5] ]
-	bonds = [ [2,0,2], [1,0,3], [0,1,4], [0,1,5]  ]
-	edges = [ 2, 3, 4, 5 ]
-	frags = [ [0], [1], [2] ]
-	atoms_all.append(atoms)
-	bonds_all.append(bonds)
-	edges_all.append(edges)
-	frags_all.append(frags)
-
-	### loop over reactions
-	nreact = len(atoms_all)
-	for ri in range(nreact):
-
-		### make copies
-		atoms = copy.deepcopy(atoms_all[ri])
-		bonds = copy.deepcopy(bonds_all[ri])
-		edges = copy.deepcopy(edges_all[ri])
-		frags = copy.deepcopy(frags_all[ri])
-
-		### pre-reaction template
-		molFile = f"{outReactFold}hybBond{ri+1}_mol_bondNo.txt"
-		writeMolecule(molFile, atoms, bonds, None, frags)
-
-		### reaction adjustments (add hyb bond)
-		bonds.append([1,0,1])
-		if ri >= 1:
-			bonds.append([2,1,3])
-		atoms[2][1] = 1
-
-		### post-reaction template
-		molFile = f"{outReactFold}hybBond{ri+1}_mol_bondYa.txt"
-		writeMolecule(molFile, atoms, bonds, None, frags)
-
-		### count atoms and edges
-		natom = len(atoms)
-		nedge = len(edges)
-
-		#-------- hybridization reaction map --------#
-
-		### full hybridization map
-		mapFile = f"{outReactFold}bondHyb{ri+1}_map.txt"
-		with open(mapFile, 'w') as f:
-
-			f.write("## Hybridization\n")
-			f.write(f"{natom} equivalences\n")
-			f.write(f"{nedge} edgeIDs\n")
-			f.write(f"1 constraints\n")
-
-			f.write(f"\nInitiatorIDs\n\n")
-			f.write(f"1\n")
-			f.write(f"2\n")
-
-			f.write(f"\nEdgeIDs\n\n")
-			for edgei in range(nedge):
-				f.write(f"{edges[edgei]+1}\n")
-
-			f.write("\nConstraints\n\n")
-			# f.write(f"custom \"round(rxnsum(v_varQ,3)) == 1\"\n")							# ensure unbound hyb status
-			if p.nmisBond == 0:
-				f.write(f"custom \"rxnsum(v_varCF1,1) == rxnsum(v_varCF1,2)\"\n")			# ensure full complimintarity (for no misbinding)
-			else:
-				f.write(f"custom \"")
-				for i in range(p.ncompFactor):
-					if i != 0:
-						f.write(" + ")
-					f.write(f"(rxnsum(v_varCF{i+1},1) - rxnsum(v_varCF{i+1},2))^2")
-				f.write(f" <= {mis_d2_cuts[-1]:0.4f}\"\n")									# ensure full or partial complementarity
-
-			f.write("\nEquivalences\n\n")
-			for atomi in range(natom):
-				f.write(f"{atomi+1}\t{atomi+1}\n")
-
-		#-------- dehybridization reaction map --------#
-
-		### only if dehybridization
-		if p.dehyb:
-
-			mapFile = f"{outReactFold}bondDehyb{ri+1}_map.txt"
-			with open(mapFile, 'w') as f:
-
-				f.write("## Hybridization\n")
-				f.write(f"{natom} equivalences\n")
-				f.write(f"{nedge} edgeIDs\n")
-
-				f.write(f"\nInitiatorIDs\n\n")
-				f.write("1\n")
-				f.write("2\n")
-
-				f.write(f"\nEdgeIDs\n\n")
-				for edgei in range(nedge):
-					f.write(f"{edges[edgei]+1}\n")
-
-				f.write("\nEquivalences\n\n")
-				for atomi in range(natom):
-					f.write(f"{atomi+1}\t{atomi+1}\n")
-
-		#-------- end maps --------#
-
-	### return reaction count
-	return nreact
-
-
-### write reaction files for hybridization bonds
-def writeReactMisBond(outReactFold, mis_d2_cuts, p):
-	print("Writing misbinding react files...")
-
-	### no reactions necessary if not misbinding
-	if p.nmisBond == 0:
-		return 0
-
-	### template description
-	# central staple, complimentary central scaffold, flanking staples
-	# initiated by central staple and scaffold (0 and 1)
-	# three templates always used
-
-	### fragment description
-	# 1 - central staple, used to: ensure partial complimentarity, ensure fully bound hyb status, set hyb status with custom charges
-	# 2 - central scaffold, use to: ensure partial complimentarity
-
-	### initialize templates
-	atoms_all = []
-	bonds_all = []
-	edges_all = []
-
-	### two flanking staple beads
-	atoms = [ [1,1,0], [0,-1,1], [1,-1,2], [1,-1,3] ]
-	bonds = [ [1,0,1], [0,2,0], [0,0,3] ]
-	edges = [ 1, 2, 3 ]
-	atoms_all.append(atoms)
-	bonds_all.append(bonds)
-	edges_all.append(edges)
-
-	### one flanking staple bead
-	atoms = [ [1,1,0], [0,-1,1], [1,-1,2] ]
-	bonds = [ [1,0,1], [0,2,0] ]
-	edges = [ 1, 2 ]
-	atoms_all.append(atoms)
-	bonds_all.append(bonds)
-	edges_all.append(edges)
-
-	### no flanking staple bead
-	atoms = [ [1,1,0], [0,-1,1] ]
-	bonds = [ [1,0,1] ]
-	edges = [ 1 ]
-	atoms_all.append(atoms)
-	bonds_all.append(bonds)
-	edges_all.append(edges)
-
-	### define fragments
-	frags = [ [0], [1] ]
-
-	### count reactions
-	ntemplate = len(atoms_all)
-	nreact = ntemplate*p.nmisBond
-	len_nreact = len(str(nreact))
-
-	### loop over reactions
-	react_count = 0
-	for ti in range(ntemplate):
-		for mi in range(p.nmisBond):
-
-			### get reaction index
-			react_count += 1
-
-			### make copies
-			atoms = copy.deepcopy(atoms_all[ti])
-			bonds = copy.deepcopy(bonds_all[ti])
-			edges = copy.deepcopy(edges_all[ti])
-
-			### reaction adjustments (turn full hyb bond into partial hyb bond)
-			bonds[0][0] = mi+2
-			atoms[0][1] = mi+2
-
-			### template (pre and post reaction)
-			molFile = f"{outReactFold}misBond{react_count:0>{len_nreact}}_mol.txt"
-			writeMolecule(molFile, atoms, bonds, None, frags)
-
-			### count atoms and edges
-			natom = len(atoms)
-			nedge = len(edges)
-
-			#-------- misbinding reaction map --------#
-
-			mapFile = f"{outReactFold}bondMis{react_count:0>{len_nreact}}_map.txt"
-			with open(mapFile, 'w') as f:
-
-				f.write("## Hybridization\n")
-				f.write(f"{natom} equivalences\n")
-				f.write(f"{nedge} edgeIDs\n")
-				f.write(f"3 constraints\n")
-
-				f.write(f"\nInitiatorIDs\n\n")
-				f.write("1\n")
-				f.write("2\n")
-
-				f.write(f"\nEdgeIDs\n\n")
-				for edgei in range(nedge):
-					f.write(f"{edges[edgei]+1}\n")
-
-				f.write("\nConstraints\n\n")
-				f.write(f"custom \"round(rxnsum(v_varQ,1)) == 2\"\n")					# ensure fully bound hyb status
-				f.write(f"custom \"")
-				for i in range(p.ncompFactor):
-					if i != 0:
-						f.write(" + ")
-					f.write(f"(rxnsum(v_varCF{i+1},1) - rxnsum(v_varCF{i+1},2))^2")
-				f.write(f" > {mis_d2_cuts[mi]:0.4f}\"\n")								# ensure correct partial complimentarity
-				f.write(f"custom \"")
-				for i in range(p.ncompFactor):
-					if i != 0:
-						f.write(" + ")
-					f.write(f"(rxnsum(v_varCF{i+1},1) - rxnsum(v_varCF{i+1},2))^2")
-				f.write(f" <= {mis_d2_cuts[mi+1]:0.4f}\"\n")							# ensure correct partial complimentarity
-
-				f.write("\nEquivalences\n\n")
-				for atomi in range(natom):
-					f.write(f"{atomi+1}\t{atomi+1}\n")
-
-			#-------- end map --------#
-
-	### return reaction count
-	return nreact
-
-
-### write reaction files for angle activation
-def writeReactAngleAct(outReactFold, backbone_neighbors, complements, is_crossover, p):
-	print("Writing angle activation react files...")
-	debug_angle = False
-
-	### template desciprion
-	# 3 core scaffolds, 3 core staples, flanking scaffolds, connected staples
-	# initiated by central scaffold and central staple (2 and 5)
-	# up to 124 templates, usually no more than 80 or so
-	# to catch symmetry, staple bonds always list the core staple first
-
-	### fragment description
-	# 1 - left core scaffold, used to: ensure angle type and status
-	# 2 - central scaffold, used to: ensure angle type and status
-	# 3 - right core scaffold, used to: ensure angle type and status
-	# 4 - core scaffolds and staples, used to: set angle status and hyb status with custom charges
-
-	### initialize templates
-	atoms_all = []
-	bonds_all = []
-	angls_all = []
-	edges_all = []
-
-	a = 0
-	b = 1
-	c = 2
-	aD = 3
-	bD = 4
-	cD = 5
-	bDD = 6
-	a_5p = 7
-	c_3p = 8
-
-	### no flank
-	atoms = [ [0,0,a], [0,0,b], [0,0,c], [3,-1,aD], [3,-1,bD], [3,-1,cD], [4,-1,bDD] ]
-	bonds = [ [0,a,b], [0,b,c], [2,a,aD], [2,b,bD], [2,c,cD], [2,bD,bDD] ]
-	angls = [ [0,a,b,c,1] ]
-	edges = [ aD, cD, bDD]
-
-	atoms_all.append(atoms)
-	bonds_all.append(bonds)
-	angls_all.append(angls)
-	edges_all.append(edges)
-
-	### one flank, 0 on
-	atoms = [ [0,0,a], [0,0,b], [0,0,c], [3,-1,aD], [3,-1,bD], [3,-1,cD], [4,-1,bDD], [0,-1,a_5p] ]
-	bonds = [ [0,a,b], [0,b,c], [2,a,aD], [2,b,bD], [2,c,cD], [2,bD,bDD], [0,a_5p,a] ]
-	angls = [ [0,a,b,c,1], [0,a_5p,a,b,0] ]
-	edges = [ aD, cD, bDD, a_5p]
-
-	atoms_all.append(atoms)
-	bonds_all.append(bonds)
-	angls_all.append(angls)
-	edges_all.append(edges)
-
-	### one flank, 1 on
-	atoms = [ [0,2,a], [0,0,b], [0,0,c], [3,-1,aD], [3,-1,bD], [3,-1,cD], [4,-1,bDD], [0,-1,a_5p] ]
-	bonds = [ [0,a,b], [0,b,c], [2,a,aD], [2,b,bD], [2,c,cD], [2,bD,bDD], [0,a_5p,a] ]
-	angls = [ [0,a,b,c,1], [0,a_5p,a,b,0] ]
-	edges = [ aD, cD, bDD, a_5p]
-
-	atoms_all.append(atoms)
-	bonds_all.append(bonds)
-	angls_all.append(angls)
-	edges_all.append(edges)
-
-	### two flank, 0 on
-	atoms = [ [0,0,a], [0,0,b], [0,0,c], [3,-1,aD], [3,-1,bD], [3,-1,cD], [4,-1,bDD], [0,-1,a_5p], [0,-1,c_3p] ]
-	bonds = [ [0,a,b], [0,b,c], [2,a,aD], [2,b,bD], [2,c,cD], [2,bD,bDD], [0,a_5p,a], [0,c,c_3p] ]
-	angls = [ [0,a,b,c,1], [0,a_5p,a,b,0], [0,b,c,c_3p,2] ]
-	edges = [ aD, cD, bDD, a_5p, c_3p]
-
-	atoms_all.append(atoms)
-	bonds_all.append(bonds)
-	angls_all.append(angls)
-	edges_all.append(edges)
-
-	### two flank, 1 on
-	atoms = [ [0,2,a], [0,0,b], [0,0,c], [3,-1,aD], [3,-1,bD], [3,-1,cD], [4,-1,bDD], [0,-1,a_5p], [0,-1,c_3p] ]
-	bonds = [ [0,a,b], [0,b,c], [2,a,aD], [2,b,bD], [2,c,cD], [2,bD,bDD], [0,a_5p,a], [0,c,c_3p] ]
-	angls = [ [0,a,b,c,1], [0,a_5p,a,b,0], [0,b,c,c_3p,2] ]
-	edges = [ aD, cD, bDD, a_5p, c_3p]
-
-	atoms_all.append(atoms)
-	bonds_all.append(bonds)
-	angls_all.append(angls)
-	edges_all.append(edges)
-
-	### two flank, 2 on
-	atoms = [ [0,2,a], [0,0,b], [0,2,c], [3,-1,aD], [3,-1,bD], [3,-1,cD], [4,-1,bDD], [0,-1,a_5p], [0,-1,c_3p] ]
-	bonds = [ [0,a,b], [0,b,c], [2,a,aD], [2,b,bD], [2,c,cD], [2,bD,bDD], [0,a_5p,a], [0,c,c_3p] ]
-	angls = [ [0,a,b,c,1], [0,a_5p,a,b,0], [0,b,c,c_3p,2] ]
-	edges = [ aD, cD, bDD, a_5p, c_3p]
-
-	atoms_all.append(atoms)
-	bonds_all.append(bonds)
-	angls_all.append(angls)
-	edges_all.append(edges)
-
-	### for nice debug output
-	if debug_angle: print()
-
-	### define fragments
-	frags = [ [0], [1], [2], [3], [4], [5], [0,1,2] ]
-
-	### loop over templates
-	nreact = len(atoms_all)
-	len_nreact = len(str(nreact))
-	for ri in range(nreact):
-
-		### make copies
-		atoms = copy.deepcopy(atoms_all[ri])
-		bonds = copy.deepcopy(bonds_all[ri])
-		angls = copy.deepcopy(angls_all[ri])
-		edges = copy.deepcopy(edges_all[ri])
-
-		### debug output
-		if debug_angle:
-			print(f"Angle template {ri+1}:")
-			print(atoms)
-			print(bonds)
-			print(angls)
-			print(edges)
-			print()
-
-		### reaction adjustments (turn on central angle)
-		atoms_write = copy.deepcopy(atoms)
-		atoms_write[1][1] += 2
-
-		### extract angles that are on
-		angls_write = []
-		for angli in range(len(angls)):
-			if atoms_write[angls[angli][4]][1] > 1:
-				angls_write.append(copy.deepcopy(angls[angli]))
-
-		### template (pre and post reaction)
-		molFile = f"{outReactFold}angleAct{ri+1:0>{len_nreact}}_mol.txt"
-		writeMolecule(molFile, atoms_write, bonds, angls_write, frags)
-
-		### count atoms and edges
-		natom = len(atoms)
-		nedge = len(edges)
-
-		#-------- angle activation reaction map --------#
-
-		### reaction map
-		mapFile = f"{outReactFold}angleAct{ri+1:0>{len_nreact}}_map.txt"
-		with open(mapFile, 'w') as f:
-
-			f.write("## Hybridization\n")
-			f.write(f"{natom} equivalences\n")
-			f.write(f"{nedge} edgeIDs\n")
-			f.write(f"6 constraints\n")
-
-			f.write(f"\nInitiatorIDs\n\n")
-			f.write("2\n")
-			f.write("5\n")
-
-			f.write(f"\nEdgeIDs\n\n")
-			for edgei in range(nedge):
-				f.write(f"{edges[edgei]+1}\n")
-			
-			f.write("\nConstraints\n\n")
-			f.write(f"custom \"round(rxnsum(v_varQ,1)) == {atoms[0][1]+1}\"\n")		# ensure left angle type and status
-			f.write(f"custom \"round(rxnsum(v_varQ,2)) == {atoms[1][1]+1}\"\n")		# ensure central angle type and status
-			f.write(f"custom \"round(rxnsum(v_varQ,3)) == {atoms[2][1]+1}\"\n")		# ensure right angle type and status
-			f.write(f"custom \"round(rxnsum(v_varQ,4)) > 1\"\n")					# ensure left scaffold hybridized
-			f.write(f"custom \"round(rxnsum(v_varQ,5)) > 1\"\n")					# ensure central scaffold hybridized
-			f.write(f"custom \"round(rxnsum(v_varQ,6)) > 1\"\n")					# ensure right scaffold hybridized
-
-			f.write("\nEquivalences\n\n")
-			for atomi in range(natom):
-				f.write(f"{atomi+1}\t{atomi+1}\n")
-
-		#-------- end map --------#
-
-	### return reaction count
-	return nreact
-
-
-### write reaction files for angle deactivation
-def writeReactAngleDeact(outReactFold, backbone_neighbors, complements, is_crossover, p):
-	print("Writing angle deactivation react files...")
-
-	### only necessary if including dehybridization
-	if not p.dehyb:
-		return 0
-
-	### determine if there are end bridging reactions
-	bridgeEndsReact = True
-	if p.circularScaf or getAssembledNeighbors(0, backbone_neighbors, complements, p)[0] == -1:
-		bridgeEndsReact = False
-
-	### template description
-	# central scaffold, central staple, flanking scaffolds
-	# initiated by central scaffold and staple
-	# up to 5 circular scaffold templates, up to 2 linear scaffold templates (max 7 in total)
-
-	### fragment description
-	# 1 - all beads, used to: set angle and hyb status with custom charges
-	# 2 - central scaffold, used to: ensure angle type, ensure end evasion if bridging
-	# 3 - flanking scaffold, used to: ensure angle type
-	# 4 - flanking scaffold (if present), used to: ensure angle type
-
-	### initialize circular scaffold templates
-	atoms_all = []
-	bonds_all = []
-	edges_all = []
-
-	### core topology (all 180)
-	atoms = [ [0,0,0], [1,1,1], [0,0,2], [0,0,3] ]
-	bonds = [ [1,0,1], [0,2,0], [0,0,3] ]
-	edges = [ 1, 2, 3 ]
-
-	### all 180
-	if checkAngleDeactTemplateMatch(True, True, True, backbone_neighbors, complements, is_crossover, p):
-		if p.debug: print("Used charge dehybridization template 1")
-		atoms_all.append(copy.deepcopy(atoms))
-		bonds_all.append(copy.deepcopy(bonds))
-		edges_all.append(copy.deepcopy(edges))
-
-	### side 90
-	if checkAngleDeactTemplateMatch(False, True, True, backbone_neighbors, complements, is_crossover, p):
-		if p.debug: print("Used charge dehybridization template 2")
-		atoms_copy = copy.deepcopy(atoms)
-		atoms_copy[2][1] = 1
-		atoms_all.append(atoms_copy)
-		bonds_all.append(copy.deepcopy(bonds))
-		edges_all.append(copy.deepcopy(edges))
-
-	### side, middle 90
-	if checkAngleDeactTemplateMatch(False, False, True, backbone_neighbors, complements, is_crossover, p):
-		if p.debug: print("Used charge dehybridization template 3")
-		atoms_copy = copy.deepcopy(atoms)
-		atoms_copy[0][1] = 1
-		atoms_copy[2][1] = 1
-		atoms_all.append(atoms_copy)
-		bonds_all.append(copy.deepcopy(bonds))
-		edges_all.append(copy.deepcopy(edges))
-
-	### side, side 90
-	if checkAngleDeactTemplateMatch(False, True, False, backbone_neighbors, complements, is_crossover, p):
-		if p.debug: print("Used charge dehybridization template 4")
-		atoms_copy = copy.deepcopy(atoms)
-		atoms_copy[2][1] = 1
-		atoms_copy[3][1] = 1
-		atoms_all.append(atoms_copy)
-		bonds_all.append(copy.deepcopy(bonds))
-		edges_all.append(copy.deepcopy(edges))
-
-	### all 90
-	if checkAngleDeactTemplateMatch(False, False, False, backbone_neighbors, complements, is_crossover, p):
-		if p.debug: print("Used charge dehybridization template 5")
-		atoms_copy = copy.deepcopy(atoms)
-		atoms_copy[0][1] = 1
-		atoms_copy[2][1] = 1
-		atoms_copy[3][1] = 1
-		atoms_all.append(atoms_copy)
-		bonds_all.append(copy.deepcopy(bonds))
-		edges_all.append(copy.deepcopy(edges))
-
-	### for nice debug output
-	if p.debug: print()
-
-	### define fragments
-	frags = [ [0,1,2,3], [0], [2], [3] ]
-
-	### loop over reactions
-	nreact_circular = len(atoms_all)
-	nreact = nreact_circular
-	for ri in range(nreact_circular):
-
-		### make copies
-		atoms = copy.deepcopy(atoms_all[ri])
-		bonds = copy.deepcopy(bonds_all[ri])
-		edges = copy.deepcopy(edges_all[ri])
-
-		### template (pre and post reaction)
-		molFile = f"{outReactFold}angleDeact{ri+1}_mol.txt"
-		writeMolecule(molFile, atoms, bonds, None, frags)
-
-		### count atoms and edges
-		natom = len(atoms)
-		nedge = len(edges)
-
-		### count constrains
-		ncons = 5 if bridgeEndsReact else 3
-
-		#-------- angle deactivation (circular scaffold) reaction map --------#
-
-		mapFile = f"{outReactFold}angleDeact{ri+1}_map.txt"
-		with open(mapFile, 'w') as f:
-
-			f.write("## Hybridization\n")
-			f.write(f"{natom} equivalences\n")
-			f.write(f"{nedge} edgeIDs\n")
-			f.write(f"{ncons} constraints\n")
-
-			f.write(f"\nInitiatorIDs\n\n")
-			f.write(f"1\n")
-			f.write(f"2\n")
-
-			f.write(f"\nEdgeIDs\n\n")
-			for edgei in range(nedge):
-				f.write(f"{edges[edgei]+1}\n")
-
-			f.write("\nConstraints\n\n")
-			f.write(f"custom \"round(rxnsum(v_varQ,2)) == {atoms[0][1]+1} || "
-							 f"round(rxnsum(v_varQ,2)) == {atoms[0][1]+3}\"\n")		# ensure central angle type
-			f.write(f"custom \"round(rxnsum(v_varQ,3)) == {atoms[2][1]+1} || "
-							 f"round(rxnsum(v_varQ,3)) == {atoms[2][1]+3}\"\n")		# ensure left angle type
-			f.write(f"custom \"round(rxnsum(v_varQ,4)) == {atoms[3][1]+1} || "
-							 f"round(rxnsum(v_varQ,4)) == {atoms[3][1]+3}\"\n")		# ensure right angle type
-
-			### avoid ends when appropriate
-			if bridgeEndsReact:
-				f.write(f"custom \"round(rxnsum(v_varID,2)) != {p.n_scaf}\"\n")
-				f.write(f"custom \"round(rxnsum(v_varID,2)) != 1\"\n")
-		
-			f.write("\nEquivalences\n\n")
-			for atomi in range(natom):
-				f.write(f"{atomi+1}\t{atomi+1}\n")
-
-		#-------- end map --------#
-
-	### linear scaffold templates
-	if not p.circularScaf:
-
-		### initialize linear scaffold templates
-		atoms_all = []
-		bonds_all = []
-		edges_all = []
-
-		### center as 5' end
-		if complements[0] != -1:
-
-			atoms = [ [0,int(is_crossover[0]),0], [1,1,1], [0,int(is_crossover[1]),2] ]
-			bonds = [ [1,0,1], [0,2,0] ]
-			edges = [ 1, 2 ]
-			atoms_all.append(copy.deepcopy(atoms))
-			bonds_all.append(copy.deepcopy(bonds))
-			edges_all.append(copy.deepcopy(edges))
-
-		### center as 3' end
-		if complements[p.n_scaf-1] != -1:
-
-			atoms = [ [0,int(is_crossover[p.n_scaf-1]),0], [1,1,1], [0,int(is_crossover[p.n_scaf-2]),2] ]
-			bonds = [ [1,0,1], [0,2,0] ]
-			edges = [ 1, 2 ]
-			atoms_all.append(copy.deepcopy(atoms))
-			bonds_all.append(copy.deepcopy(bonds))
-			edges_all.append(copy.deepcopy(edges))
-
-		### remove duplicates (if any)
-		templates = [[a,b,c] for a,b,c in zip(atoms_all,bonds_all,edges_all)]
-		templates = removeDuplicateElements(templates)
-		atoms_all,bonds_all,edges_all = unzip3(templates)
-
-		### define fragments
-		frags = [ [0,1,2], [0], [2] ]
-
-		### loop over reactions
-		nreact_linear = len(atoms_all)
-		nreact += nreact_linear
-		for ri in range(nreact_linear):
-
-			### make copies
-			atoms = copy.deepcopy(atoms_all[ri])
-			bonds = copy.deepcopy(bonds_all[ri])
-			edges = copy.deepcopy(edges_all[ri])
-
-			### template (pre and post reaction)
-			molFile = f"{outReactFold}angleDeact{nreact_circular+ri+1}_mol.txt"
-			writeMolecule(molFile, atoms, bonds, None, frags)
-
-			### count atoms and edges
-			natom = len(atoms)
-			nedge = len(edges)
-
-			#-------- angle deactivation (linear scaffold) reaction map --------#
-
-			mapFile = f"{outReactFold}angleDeact{nreact_circular+ri+1}_map.txt"
-			with open(mapFile, 'w') as f:
-
-				f.write("## Hybridization\n")
-				f.write(f"{natom} equivalences\n")
-				f.write(f"{nedge} edgeIDs\n")
-				f.write(f"2 constraints\n")
-
-				f.write(f"\nInitiatorIDs\n\n")
-				f.write(f"1\n")
-				f.write(f"2\n")
-
-				f.write(f"\nEdgeIDs\n\n")
-				for edgei in range(nedge):
-					f.write(f"{edges[edgei]+1}\n")
-
-				f.write("\nConstraints\n\n")
-				f.write(f"custom \"round(rxnsum(v_varQ,2)) == {atoms[0][1]+3} || "
-								 f"round(rxnsum(v_varQ,3)) == {atoms[2][1]+3}\"\n")		# ensure central angle type
-				f.write(f"custom \"round(rxnsum(v_varQ,3)) == {atoms[2][1]+1} || "
-								 f"round(rxnsum(v_varQ,3)) == {atoms[2][1]+3}\"\n")		# ensure left angle type
-			
-				f.write("\nEquivalences\n\n")
-				for atomi in range(natom):
-					f.write(f"{atomi+1}\t{atomi+1}\n")
-
-			#-------- end map --------#
-
-	### return reaction count
-	return nreact
-
-
-### write reaction files that connect and disconnect bridged scaffold ends
-def writeReactBridge(outReactFold, backbone_neighbors, complements, is_crossover, p):
-	print("Writing bridging react files...")
-
-	### template description
-	# central scaffold (5' end), central staple, flanking scaffold (3' end), flanking scaffold
-	# initiated by central scaffold (5' end) and flanking scaffold (3' end)
-	# only one template
-
-	### fragment desciption
-	# 1 - left central scaffold (3' end), used to: ensure 3' end identity
-	# 2 - right central scaffold (5' end), used to: ensure 5' end identity
-	# 3 - flanking scaffolds and staples, used to: set angle and hyb status with custom charges
-
-	### determine if scaffold ends (if they exist) are bridged
-	if p.circularScaf or getAssembledNeighbors(0, backbone_neighbors, complements, p)[0] == -1:
-		return 0, 0
-
-	### warning if no dehybridization
-	if not p.dehyb:
-		print("Flag: Scaffold ends are bridged, but dehybridization is is off, so end bridging is permenant.")
-
-	### core beads
-	a = p.n_scaf-1
-	b = 0
-	aC = complements[a]
-	bC = complements[b]
-	a_5p = p.n_scaf-2
-	b_3p = 1
-
-	### core topology
-	atoms = [ [0,-1,a], [0,-1,b], [1,1,bC], [1,1,aC], [0,int(is_crossover[a_5p]),a_5p], [0,int(is_crossover[b_3p]),b_3p] ]
-	bonds = [ [1,a,aC], [1,b,bC], [0,bC,aC], [0,a_5p,a], [0,b,b_3p] ]
-	edges = [ bC, aC, a_5p, b_3p ]
-
-	### renumber
-	atoms,bonds,edges = renumberAtoms_bridgeTemplate(atoms,bonds,edges)
-
-	### define fragments
-	frags = [ [0], [1], [2,3,4,5] ]
-
-	### pre reaction template
-	molFile = f"{outReactFold}bridge_mol_bondNo.txt"
-	writeMolecule(molFile,atoms,bonds,None,frags)
-
-	### reaction adjustments (add bridging bond)
-	bonds.append([0,0,1])
-
-	### pre reaction template
-	molFile = f"{outReactFold}bridge_mol_bondYa.txt"
-	writeMolecule(molFile,atoms,bonds,None,frags)
-
-	### count atoms and edges
-	natom = len(atoms)
-	nedge = len(edges)
-
-	#-------- bridging reaction map --------#
-
-	mapFile = f"{outReactFold}bridge_map.txt"
-	with open(mapFile, 'w') as f:
-
-		f.write("## Hybridization\n")
-		f.write(f"{natom} equivalences\n")
-		f.write(f"{nedge} edgeIDs\n")
-		f.write(f"2 constraints\n")
-
-		f.write(f"\nInitiatorIDs\n\n")
-		f.write(f"1\n")
-		f.write(f"2\n")
-
-		f.write(f"\nEdgeIDs\n\n")
-		for edgei in range(nedge):
-			f.write(f"{edges[edgei]+1}\n")
-
-		f.write("\nEquivalences\n\n")
-		for atomi in range(natom):
-			f.write(f"{atomi+1}\t{atomi+1}\n")
-
-		f.write("\nConstraints\n\n")
-		f.write(f"custom \"round(rxnsum(v_varID,1)) == {p.n_scaf}\"\n")		# ensure 3' end identity
-		f.write(f"custom \"round(rxnsum(v_varID,2)) == 1\"\n")				# ensure 5' end identity
-
-	#-------- end map --------#
-
-	### no unbiridging if no dehybridization
-	if not p.dehyb:
-		return 1, 0
-
-	### template description
-	# central scaffold (end 1), central staple, flanking scaffold (end 2), flanking scaffold
-	# initiated by central scaffold (end 1) and central staple
-	# one or two templates
-
-	### fragment desciption
-	# 1 - all beads, used to: set angle and hyb status with custom charges
-	# 2 - central scaffold (end 1), used to: ensure end identity, ensure angle type
-	# 3 - flanking scaffold (end 2), used to: ensure end identity, ensure angle type
-	# 4 - flanking scaffold, used to: ensure angle type
-
-	### initialize unbridging templates
-	atoms_all = []
-	bonds_all = []
-	edges_all = []
-
-	### core beads (center as 5' end, working 5' to 3')
-	a = 0
-	aC = complements[a]
-	a_5p = p.n_scaf-1
-	a_3p = 1
-
-	### core topology (center as 5' end)
-	atoms = [ [0,int(is_crossover[a]),a], [1,1,aC], [0,int(is_crossover[a_5p]),a_5p], [0,int(is_crossover[a_3p]),a_3p] ]
-	bonds = [ [1,a,aC], [0,a_5p,a], [0,a,a_3p] ]
-	edges = [ aC, a_5p, a_3p ]
-
-	### renumber, add to template list
-	atoms,bonds,edges = renumberAtoms_bridgeTemplate(atoms,bonds,edges)
-	atoms_all.append(copy.deepcopy(atoms))
-	bonds_all.append(copy.deepcopy(bonds))
-	edges_all.append(copy.deepcopy(edges))
-
-	### core beads (center as 3' end, working 3' to 5')
-	a = p.n_scaf-1
-	aC = complements[a]
-	a_3p = 0
-	a_5p = p.n_scaf-2
-
-	### core topology (center as 3' end)
-	atoms = [ [0,int(is_crossover[a]),a], [1,1,aC], [0,int(is_crossover[a_3p]),a_3p], [0,int(is_crossover[a_5p]),a_5p] ]
-	bonds = [ [1,a,aC], [0,a_3p,a], [0,a,a_5p] ]
-	edges = [ aC, a_3p, a_5p ]
-
-	### renumber, add to template list
-	atoms,bonds,edges = renumberAtoms_bridgeTemplate(atoms,bonds,edges)
-	atoms_all.append(copy.deepcopy(atoms))
-	bonds_all.append(copy.deepcopy(bonds))
-	edges_all.append(copy.deepcopy(edges))
-
-	### remove possible duplicates
-	templates = [[a,b,c] for a,b,c in zip(atoms_all,bonds_all,edges_all)]
-	templates = removeDuplicateElements(templates)
-	atoms_all,bonds_all,edges_all = unzip3(templates)
-
-	### define fragments
-	frags = [ [0,1,2,3], [0], [2], [3] ]
-
-	### loop over reactions
-	nreact_unbridge = len(atoms_all)
-	for ri in range(nreact_unbridge):
-
-		### make copies
-		atoms = copy.deepcopy(atoms_all[ri])
-		bonds = copy.deepcopy(bonds_all[ri])
-		edges = copy.deepcopy(edges_all[ri])
-
-		### pre reaction template
-		molFile = f"{outReactFold}unbridge{ri+1}_mol_bondYa.txt"
-		writeMolecule(molFile,atoms,bonds,None,frags)
-
-		### reaction adjustments (remove bridging bond)
-		bonds.pop(1)
-
-		### post reaction template
-		molFile = f"{outReactFold}unbridge{ri+1}_mol_bondNo.txt"
-		writeMolecule(molFile,atoms,bonds,None,frags)
-
-		### count atoms and edges
-		natom = len(atoms)
-		nedge = len(edges)
-
-		#-------- unbridging reaction map --------#
-
-		mapFile = f"{outReactFold}unbridge{ri+1}_map.txt"
-		with open(mapFile, 'w') as f:
-
-			f.write("## Hybridization\n")
-			f.write(f"{natom} equivalences\n")
-			f.write(f"{nedge} edgeIDs\n")
-			f.write(f"5 constraints\n")
-
-			f.write(f"\nInitiatorIDs\n\n")
-			f.write(f"1\n")
-			f.write(f"2\n")
-
-			f.write(f"\nEdgeIDs\n\n")
-			for edgei in range(nedge):
-				f.write(f"{edges[edgei]+1}\n")
-
-			f.write("\nConstraints\n\n")
-			f.write(f"custom \"round(rxnsum(v_varID,2)) == 1 || "
-							 f"round(rxnsum(v_varID,2)) == {p.n_scaf}\"\n")			# ensure end identity
-			f.write(f"custom \"round(rxnsum(v_varID,3)) == 1 || "
-							 f"round(rxnsum(v_varID,3)) == {p.n_scaf}\"\n")			# ensure end identity
-			f.write(f"custom \"round(rxnsum(v_varQ,2)) == {atoms[0][1]+1} || "
-							 f"round(rxnsum(v_varQ,2)) == {atoms[0][1]+3}\"\n")		# ensure end 1 angle type
-			f.write(f"custom \"round(rxnsum(v_varQ,3)) == {atoms[2][1]+1} || "
-							 f"round(rxnsum(v_varQ,3)) == {atoms[2][1]+3}\"\n")		# ensure end 2 angle type
-			f.write(f"custom \"round(rxnsum(v_varQ,4)) == {atoms[3][1]+1} || "
-							 f"round(rxnsum(v_varQ,4)) == {atoms[3][1]+3}\"\n")		# ensure flanking angle type
-		
-			f.write("\nEquivalences\n\n")
-			for atomi in range(natom):
-				f.write(f"{atomi+1}\t{atomi+1}\n")
-
-		#-------- end map --------#
-
-	### retrun reaction counts
-	return 1, nreact_unbridge
-
-
-### write molecule template file
-def writeMolecule(molFile, atoms, bonds=None, angls=None, frags=None, includeCharge=True):
-	natom = len(atoms)
-	if bonds is not None and len(bonds) == 0: bonds = None
-	if angls is not None and len(angls) == 0: angls = None
-	if frags is not None and len(frags) == 0: frags = None
-
-	with open(molFile, 'w') as f:
-		f.write("## Molecule Template\n")
-		f.write(f"{natom} atoms\n")
-		if bonds is not None: f.write(f"{len(bonds)} bonds\n")	
-		if angls is not None: f.write(f"{len(angls)} angles\n")			
-		if frags is not None: f.write(f"{len(frags)} fragments\n")
-
-		f.write("\nTypes\n\n")
-		for atomi in range(natom):
-			f.write(f"{atomi+1}\t{atoms[atomi][0]+1}\n")
-
-		if bonds is not None:
-			f.write("\nBonds\n\n")
-			for bondi in range(len(bonds)):
-				f.write(f"{bondi+1}\t{bonds[bondi][0]+1}\t{bonds[bondi][1]+1}\t{bonds[bondi][2]+1}\n")
-
-		if angls is not None:
-			f.write("\nAngles\n\n")
-			for angli in range(len(angls)):
-				f.write(f"{angli+1}\t{angls[angli][0]+1}\t{angls[angli][1]+1}\t{angls[angli][2]+1}\t{angls[angli][3]+1}\n")
-
-		if includeCharge:
-			f.write("\nCharges\n\n")
-			for atomi in range(natom):
-				f.write(f"{atomi+1}\t{atoms[atomi][1]+1}\n")
-
-		if frags is not None:
-			f.write("\nFragments\n\n")
-			for fragi in range(len(frags)):
-				f.write(f"{fragi+1}\t")
-				for atomi in range(len(frags[fragi])):
-					if atomi > 0:
-						f.write(" ")
-					f.write(f"{frags[fragi][atomi]+1}")
-				f.write("\n")
-
-
 ### write table for hybridization bond
-def writeHybBond(outSimFold, bondName, U_hyb, F_forceBind, comm_cut, U_barrier_comm, bond_res, p):
-	bondFile = outSimFold + "bond_" + bondName + ".txt"
+def writeHybBonds(outSimFold, U_hyb_levels, F_forceBind, comm_cut, U_barrier_comm, bond_res, p):
 	npoint = int(comm_cut/bond_res+1)
+	len_nlevel = len(str(p.nlevel_U))
+	names = [None]*p.nlevel_U
 
 	### write file
+	bondFile = outSimFold + "hyb_bonds.txt"
 	with open(bondFile, 'w') as f:
-		f.write(f"{bondName}\n")
-		f.write(f"N {npoint}\n\n")
-		f.write("# r E(r) F(r)\n")
-		
-		### loop over points
-		for i in range(npoint):
-			r12 = i * bond_res
-			if r12 < p.r12_cut_hyb:
-				U = U_hyb*(r12/p.r12_cut_hyb-1)
-				F = -U_hyb/p.r12_cut_hyb
-			elif p.forceBind:
-				U = 6.96*F_forceBind*(r12-p.r12_cut_hyb)
-				F = -6.96*F_forceBind
-			elif r12 > comm_cut - 2:
-				U = 6.96*U_barrier_comm*((r12-(comm_cut-2))/2)**2
-				F = -6.96*U_barrier_comm*(r12-(comm_cut-2))
-			else:
-				U = 0
-				F = 0
 
-			### write point to file
-			f.write(f"{i+1} {r12:.4f} {U:.4f} {F:.4f}\n")
+		### loop over bonds
+		for i in range(p.nlevel_U):
+			names[i] = f"hybL{i+1:{len_nlevel}.0f}"
+
+			### header
+			f.write(f"hybL{i+1:{len_nlevel}.0f}\n")
+			f.write(f"N {npoint}\n\n")
+			f.write("# r U(r) F(r)\n")
+			
+			### loop over points
+			for j in range(npoint):
+				r12 = j * bond_res
+				if r12 < p.r12_cut_hyb:
+					U = (U_hyb_levels[i]*6.96)*(r12/p.r12_cut_hyb-1)
+					F = -(U_hyb_levels[i]*6.96)/p.r12_cut_hyb
+				elif p.forceBind:
+					U = 6.96*F_forceBind*(r12-p.r12_cut_hyb)
+					F = -6.96*F_forceBind
+				elif r12 > comm_cut - 1:
+					U = 6.96*U_barrier_comm*(r12-(comm_cut-1))**2
+					F = -6.96*U_barrier_comm*(r12-(comm_cut-1))*2
+				else:
+					U = 0
+					F = 0
+
+				### write point to file
+				f.write(f"{j+1} {r12:.4f} {U:.4f} {F:.4f}\n")
+			f.write("\n")
 
 	### result
-	return npoint
+	return names, npoint
+
+
+### write hybridization parameters file
+def writeHybParams(outSimFold, complements, is_half_bead, U_hyb_levels, p):
+	hybFile = outSimFold + "hyb_params.txt"
+
+	### set sequences
+	seqs = getSequences(complements, is_half_bead, p)
+
+	### calculate hybridization energies
+	T_min = min([p.T_init,p.T_final])
+	T_max = max([p.T_init,p.T_final])
+	Ts = np.linspace(T_min,T_max,p.nlevel_T)
+	U_all = np.zeros((p.nbead,p.nbead,p.nlevel_T))
+	for ti in range(p.nlevel_T):
+		U_all[:,:,ti] = calcInteractions(seqs, complements, is_half_bead, Ts[ti], p)
+
+	### count digits
+	len_natom = len(str(p.nbead))
+	len_nlevel = len(str(p.nlevel_U))
+	len_U = len(str(int(np.max(U_all))))
+
+	### write file
+	with open(hybFile, 'w') as f:
+
+		### bond types header
+		f.write("TYPES\n")
+		if p.debug:
+			f.write("# type U[kcal/mol]\n")
+
+		### bond types
+		for i in range(p.nlevel_U):
+			f.write(f"{int(i+2):<{len_nlevel}} {U_hyb_levels[i]:.2f}\n")
+
+		### temperature precision
+		precision = 2
+		if all([np.mod(round(T*10**precision),precision)==0 for T in Ts]):
+			precision = 0
+
+		### temperature header
+		f.write("\nTEMPS\n")
+		if p.debug:
+			if p.nlevel_T == 1:
+				f.write("# T[C]\n")
+			elif p.nlevel_T == 2:
+				f.write("# T1[C] T2[C]\n")
+			else:
+				f.write("# T1[C] T2[C] ...\n")
+
+		### temperatures
+		f.write(" ".join(f"{T:.{precision}f}" for T in Ts) + "\n")
+
+		### pairs header
+		f.write("\nPAIRS\n")
+		if p.debug:
+			f.write("# ID1 ID2 comp ")
+			if p.nlevel_T == 1:
+				f.write("U_{T1}[kcal/mol]\n")
+			elif p.nlevel_T == 2:
+				f.write("U_{T1,T2}[kcal/mol]\n")
+			else:
+				f.write("U_{T1,T2,...}[kcal/mol]\n")
+
+		### paris
+		for i in range(p.nbead):
+			for j in range(p.nbead):
+				if U_all[i,j,0] > 0:
+					f.write(f"{int(i+1):<{len_natom}} {int(j+1):<{len_natom}} ")
+					f.write(f"{int(j in complements[i])} ")
+					for ti in range(p.nlevel_T):
+						f.write(f"{U_all[i,j,ti]:>{len_U}.2f} ")
+					f.write("\n")
+
+
+### write persistence length parameters file
+def writeLpParams(outSimFold, p):
+	LpFile = outSimFold + "lp_params.txt"
+
+	### write file
+	with open(LpFile, 'w') as f:
+		if p.debug:
+			f.write("# T[C] Lp[nm]\n")
+		f.write("5  53.4\n")
+		f.write("25 48.1\n")
+		f.write("42 44.1\n")
+		f.write("60 36.0\n")
 
 
 ################################################################################
-### Calculation Managers
+### Position Initialization
 
 ### calculate the positions of a swirl, given set parameters
 def staticSwirl(nbead, amplitude, nperiod, radius, r12_eq, nsubstep):
@@ -1904,487 +1041,167 @@ def randomStapPositions(r, strands, is_reserved_strand, p):
 
 
 ################################################################################
-### Utilify Functions
-
-### see if template exists anywhere in origami (not including bridging bonds)
-def checkAngleDeactTemplateMatch(left180, mid180, right180, backbone_neighbors, complements, is_crossover, p):
-	for bi in range(p.n_scaf):
-
-		### check for core scaffold
-		bi_5p = backbone_neighbors[bi][0]
-		bi_3p = backbone_neighbors[bi][1]
-		if bi_5p == -1 or bi_3p == -1:
-			continue
-
-		#-------- working 5' to 3' --------#
-		pass_5p = True
-
-		### get core scaffold
-		a = bi_5p
-		b = bi
-		c = bi_3p
-
-		### check for core staples
-		if complements[b] == -1:
-			pass_5p = False
-
-		### check left angle
-		if left180 == is_crossover[a]:
-			pass_5p = False
-
-		### check middle angle
-		if mid180 == is_crossover[b]:
-			pass_5p = False
-
-		### check middle angle
-		if right180 == is_crossover[c]:
-			pass_5p = False
-
-		#-------- working 3' to 5' --------#
-		pass_3p = True
-
-		### get core scaffold
-		a = bi_3p
-		b = bi
-		c = bi_5p
-
-		### check for core staples
-		if complements[b] == -1:
-			pass_3p = False
-
-		### check left angle
-		if left180 == is_crossover[a]:
-			pass_3p = False
-
-		### check middle angle
-		if mid180 == is_crossover[b]:
-			pass_3p = False
-
-		### check middle angle
-		if right180 == is_crossover[c]:
-			pass_3p = False
-
-		#-------- check for match --------#
-		if pass_5p or pass_3p:
-			return True
-		else:
-			continue
-
-	### default result
-	return False
-
-
-### renumber atoms (starting from 0) in angle template starting
-def renumberAtoms_angleTemplate(atoms, bonds, angls, edges):
-	atoms_bi = [row[2] for row in atoms]
-	for atomi in range(len(atoms)):
-		atoms[atomi][2] = atomi
-	for bondi in range(len(bonds)):
-		for i in range(1,3):
-			bonds[bondi][i] = atoms_bi.index(bonds[bondi][i])
-	for angli in range(len(angls)):
-		for i in range(1,4):
-			angls[angli][i] = atoms_bi.index(angls[angli][i])
-	for edgei in range(len(edges)):
-		edges[edgei] = atoms_bi.index(edges[edgei])
-	return atoms, bonds, angls, edges
-
-
-### renumber atoms (starting from 0) in bridge template starting
-def renumberAtoms_bridgeTemplate(atoms, bonds, edges):
-	atoms_bi = [row[2] for row in atoms]
-	for atomi in range(len(atoms)):
-		atoms[atomi][2] = atomi
-	for bondi in range(len(bonds)):
-		for i in range(1,3):
-			bonds[bondi][i] = atoms_bi.index(bonds[bondi][i])
-	for edgei in range(len(edges)):
-		edges[edgei] = atoms_bi.index(edges[edgei])
-	return atoms, bonds, edges
-
-
-### remove duplicate elements from array along first dimension
-def removeDuplicateElements(array):
-	array_seen = []
-	for i in range(len(array)):
-		new = True
-		for j in range(len(array_seen)):
-			if array[i] == array_seen[j]:
-				new = False
-				break
-		if new:
-			array_seen.append(array[i])
-	return array_seen
-
-
-### unzip four zipped arrays
-def unzip4(zipped):
-	a = []
-	b = []
-	c = []
-	d = []
-	for i in range(len(zipped)):
-		a.append(zipped[i][0])
-		b.append(zipped[i][1])
-		c.append(zipped[i][2])
-		d.append(zipped[i][3])
-	return a,b,c,d
-
-### unzip three zipped arrays
-def unzip3(zipped):
-	a = []
-	b = []
-	c = []
-	for i in range(len(zipped)):
-		a.append(zipped[i][0])
-		b.append(zipped[i][1])
-		c.append(zipped[i][2])
-	return a,b,c
-
-
-### return 5' and 3' neighbors, accounting for bridging bonds
-def getAssembledNeighbors(bi, backbone_neighbors, complements, p):
-
-	### for vast majority of cases, this is the result
-	bi_5p = backbone_neighbors[bi][0]
-	bi_3p = backbone_neighbors[bi][1]
-
-	### only if attempting end bridging reactions
-	if p.bridgeEnds:
-
-		### check for bridging bond on 5' side
-		if bi_5p == -1:
-			if complements[bi] != -1:
-				if backbone_neighbors[complements[bi]][1] != -1:
-					if complements[backbone_neighbors[complements[bi]][1]] != -1:
-						bi_5p = complements[backbone_neighbors[complements[bi]][1]]
-
-		### check for bridging bond on 3' side
-		if bi_3p == -1:
-			if complements[bi] != -1:
-				if backbone_neighbors[complements[bi]][0] != -1:
-					if complements[backbone_neighbors[complements[bi]][0]] != -1:
-						bi_3p = complements[backbone_neighbors[complements[bi]][0]]
-
-	### return result
-	return bi_5p,bi_3p
-
-
-### get origami bead index from real bead index
-def rbi2obi(rbi, p):
-	if rbi < p.n_scaf:
-		return rbi
-	elif rbi < p.nbead:
-		return (rbi-p.n_scaf)%p.n_stap + p.n_scaf
-	else:
-		print("Error: Origami bead index not defined for the dummy atom.\n")
-
-
-################################################################################
-### Misbinding
-
-### calcualte factors used to determine complimentarity
-def calcCompFactors(complements, p):
-
-	### parameters
-	nnt_bead = 8
-	salt = 1
-
-	### energy function parameters class
-	efp = energyFuncParams(p)
-
-	### initialize positions
-	X = p.rng_mis.normal(size=(p.ncompFactor, p.n_scaf))
-
-	### calculate interactions
-	if p.nmisBond and (p.optCompFactors or p.optCompEfunc):
-
-		### get sequences
-		seqs = getSequences(nnt_bead, p)
-
-		### calculate interaction energies
-		E_mis_gt = calcInteractions(seqs, efp.e_cut, p.T, salt)
-
-		### optimize positions
-		if p.optCompFactors:
-			X = fitPositionsToEnergies(X, E_mis_gt, efp)
-
-		### energy function optimization
-		if p.optCompEfunc:
-			efp = fitEfuncToEnergies(X, E_mis_gt, efp, p.nmisBond)
-
-		### debug output
-		if p.debug:
-
-			### reconstruct energies
-			calcEnergy = defineEfuncReal(efp)
-			E_mis_opt = calcEnergy(getDistances(X))
-
-			### mean square error
-			mask_int = (E_mis_gt<efp.e_cut) | (E_mis_opt<efp.e_cut)
-			mse_all = np.mean((E_mis_gt - E_mis_opt) ** 2)
-			mse_int = np.mean((E_mis_gt[mask_int] - E_mis_opt[mask_int]) ** 2)
-			print("\nMisbinding MSE:")
-			print(f"All pairs:         {mse_all:.6f}")
-			print(f"Interacting pairs: {mse_int:.6f}")
-
-			### energy histogram
-			counts_gt = np.histogram(E_mis_gt[E_mis_gt<efp.e_cut], bins=p.nmisBond, range=(efp.e_min,efp.e_cut))[0]
-			counts_opt = np.histogram(E_mis_opt[E_mis_opt<efp.e_cut], bins=p.nmisBond, range=(efp.e_min,efp.e_cut))[0]
-			counts_gt[0] += sum(E_mis_gt<efp.e_min)
-			print("\nMisbinding energy levels:")
-			print(f"Ground Truth: {counts_gt}")
-			print(f"Optimized:    {counts_opt}")
-
-			### average misbinding energy
-			e_levels = np.linspace(efp.e_min,efp.e_cut,p.nmisBond+1)[:-1]
-			e_levels += (e_levels[1]-e_levels[0])/2
-			e_mis_avg = np.sum(e_levels*counts_opt)/p.nbead
-			print(f"\nAverage total misbinding energy per bead: {e_mis_avg:0.2f}")
-
-	### cutoff distances
-	mis_d2_cuts = np.zeros(p.nmisBond+1)
-	if p.nmisBond:
-		calcEnergy = defineEfuncReal(efp, vector=False)
-		for i in range(p.nmisBond):
-			e = efp.e_min + (i+1)*(efp.e_cut-efp.e_min)/p.nmisBond
-			def calcEnergyRoot(d):
-				return calcEnergy(d)-e
-			mis_d2_cuts[i+1] = brentq(calcEnergyRoot, 0, efp.d_cut)**2
-
-	### set complementary factors
-	comp_factors = np.zeros((p.nbead, p.ncompFactor))
-	comp_factors[:p.n_scaf] = X.T
-	for rbi in range(p.n_scaf,p.nbead):
-		obi = rbi2obi(rbi, p)
-		if complements[obi] != -1:
-			comp_factors[rbi] = comp_factors[complements[obi]]
-		else:
-			comp_factors[rbi] = p.rng_mis.normal(size=p.ncompFactor)
-
-	### result
-	return comp_factors, mis_d2_cuts
-
+### Sequence
 
 ### generate random sequence
-def getSequences(nnt_bead, p):
+def getSequences(complements, is_half_bead, p):
 	useM13 = True
 	m13file = "m13mp18.txt"
+	bases = list('ATCG')
+	seqs = [None]*p.nbead
 
-	### selecting from section of viral sequence
+	### get scaffold sequence length
+	t = sum(is_half_bead)
+	nnt_scaf = int(p.nnt_bead * len(is_half_bead) - (p.nnt_bead / 2) * t)
+
+	### selecting scaffold from viral sequence
 	if useM13:
 		with open(m13file) as f:
 			m13seq = f.readlines()[0]
-		start = p.rng_mis.integers(len(m13seq)-p.n_scaf*nnt_bead+1)
-		seqs = [None]*p.n_scaf
-		for i in range(p.n_scaf):
-			seqs[i] = m13seq[start+i*nnt_bead:start+(i+1)*nnt_bead]
+		start = p.rng_seq.integers(len(m13seq)-nnt_scaf+1)
+		ni = 0
+		for bi in range(p.n_scaf):
+			nnt = p.nnt_bead/2 if is_half_bead[bi] else p.nnt_bead
+			seqs[bi] = m13seq[start+ni:start+ni+nnt]
+			ni += nnt
 
-	### selecting each base randomly
+	### selecting each scaffold base randomly
 	else:
-		bases = list('ATCG')
-		seqs = [None]*p.n_scaf
-		for i in range(p.n_scaf):
-			seqs[i] = ''.join(p.rng_mis.choice(bases, nnt_bead))
+		for bi in range(p.n_scaf):
+			nnt = p.nnt_bead/2 if is_half_bead[bi] else p.nnt_bead
+			seqs[bi] = ''.join(p.rng_seq.choice(bases, nnt))
+
+	### staples
+	for bi in range(p.n_scaf,p.nbead):
+
+		### 0 complements
+		if len(complements[bi]) == 0:
+			nnt = p.nnt_bead/2 if is_half_bead[bi] else p.nnt_bead
+			seqs[bi] = ''.join(p.rng_seq.choice(bases, nnt))
+
+		### 1 complement
+		elif len(complements[bi]) == 1:
+			bi_comp = complements[bi][0]
+			if is_half_bead[bi] == is_half_bead[bi_comp]:
+				seqs[bi] = getComplement(seqs[bi_comp])
+			elif is_half_bead[bi]:
+				seqs[bi] = getComplement(seqs[bi_comp][:4])
+			else:
+				seq_comp = getComplement(seqs[bi_comp])
+				seq_rand = ''.join(p.rng_seq.choice(bases, p.nnt_bead/2))
+				seqs[bi] = seq_comp + seq_rand
+
+		### 2 complements
+		else:
+			seq_1 = getComplement(seqs[complements[bi][0]])
+			seq_2 = getComplement(seqs[complements[bi][2]])
+			seqs[bi] = seq_1 + seq_2
 
 	### result
 	return seqs
 
 
 ### calcualte and process interaction energies from Santa Lucia parameters
-def calcInteractions(seqs, e_cut, T, salt):
+def calcInteractions(seqs, complements, is_half_bead, T, p):
 	print("Calculating interaction energies...")
-	from nupack import Model
-	from nupack import mfe
-	nbead = len(seqs)
 
-	### set nupack model
-	modelDNA = Model(material='dna', celsius=T-273, sodium=salt)
+	### determine whether to import scipy
+	if p.seqDepHyb or p.nlevel_T > 1:
+		from scipy.optimize import fsolve
 
-	### calculate interactions
-	E = np.zeros((nbead, nbead))
-	for i in range(nbead):
-		for j in range(i, nbead):
-			scaf1_seq = seqs[i]
-			scaf2_seq = seqs[j]
-			stap1_seq = getComplement(scaf1_seq)
-			stap2_seq = getComplement(scaf2_seq)
-			E[i,j] = calcSantaLuciaNupack(scaf1_seq, stap2_seq, modelDNA, mfe)
-			E[j,i] = calcSantaLuciaNupack(scaf2_seq, stap1_seq, modelDNA, mfe)
+	### sequence dependence, setup nupack
+	if p.seqDepHyb:
+		from nupack import Model
+		from nupack import structure_energy
+		from nupack import mfe
 
-	### extract misbinding energies
-	E_mis = ((E+E.T)/2)[np.triu_indices(nbead,1)]
-	E_mis[E_mis>e_cut] = e_cut
+		### set nupack model
+		modelDNA = Model(material='dna', celsius=T, sodium=p.salt)
 
-	### result
-	return E_mis
-
-
-### calculate binding free energy from Santa Lucia parameters
-def calcSantaLuciaNupack(seq1, seq2, model, mfe):
-	mfe_structures = mfe(strands=[seq1,seq2], model=model)
-	if len(mfe_structures) == 0: return 0
-	return mfe_structures[0].energy
-
-
-### set parameters and define energy function for end use
-def defineEfuncReal(efp, vector=True):
-
-	### check monotonicity of both cubic sections
-	if not checkCubicMonotonic(efp.e_min, efp.e_swp, efp.m_min, efp.m_swp, efp.d_swp):
-		return 0
-	if not checkCubicMonotonic(efp.e_swp, efp.e_cut, efp.m_swp, efp.m_cut, efp.d_cut-efp.d_swp):
-		return 0
-
-	### calculate prefactors
-	h1 = efp.d_swp
-	a1 = 2*(efp.e_min-efp.e_swp)/h1**3 + (efp.m_min+efp.m_swp)/h1**2
-	b1 = 3*(efp.e_swp-efp.e_min)/h1**2 - (2*efp.m_min+efp.m_swp)/h1
-	h2 = efp.d_cut - efp.d_swp
-	a2 = 2*(efp.e_swp-efp.e_cut)/h2**3 + (efp.m_swp+efp.m_cut)/h2**2
-	b2 = 3*(efp.e_cut-efp.e_swp)/h2**2 - (2*efp.m_swp+efp.m_cut)/h2
-
-	### define function
-	if vector:
-		def calcEnergy(D):
-			E = np.ones(D.shape)*efp.e_cut
-			mask1 = D < efp.d_swp
-			dD1 = D[mask1]
-			E[mask1] = a1*dD1**3 + b1*dD1**2 + efp.m_min*dD1 + efp.e_min
-			mask2 = (D >= efp.d_swp) & (D < efp.d_cut)
-			dD2 = D[mask2] - efp.d_swp
-			E[mask2] = a2*dD2**3 + b2*dD2**2 + efp.m_swp*dD2 + efp.e_swp
-			return E
+	### if no sequence dependence, determine uniform energy
 	else:
-		def calcEnergy(d):
-			if d < efp.d_swp:
-				return a1*d**3 + b1*d**2 + efp.m_min*d + efp.e_min
-			elif d < efp.d_cut:
-				return a2*(d-efp.d_swp)**3 + b2*(d-efp.d_swp)**2 + efp.m_swp*(d-efp.d_swp) + efp.e_swp
+
+		### temperature dependent energy
+		if p.nlevel_T > 1:
+			deltaG = getDeltaGtrend(T)
+			U_hyb = estimateUhyb(deltaG, p.r12_cut_hyb, T, fsolve)
+			U_hyb = max([0,U_hyb])
+
+		### truly uniform energy
+		else:
+			U_hyb = p.U_hyb
+
+	### initialize
+	U_all = np.zeros((p.nbead, p.nbead))
+
+	### calculate lowest temperature
+	T_min = min([p.T_init, p.T_final])
+
+	### loop over scaffold beads
+	for i in range(p.n_scaf):
+
+		### sequence dependent energies
+		if p.seqDepHyb:
+
+			### any scaffold/staple pair
+			if p.misbinding:
+				for j in range(p.n_scaf, p.nbead):
+					deltaG = calcDeltaGmis(seqs[i], seqs[j], modelDNA, mfe)
+					U = estimateUhyb(deltaG, p.r12_cut_hyb, T, fsolve)
+					if U >= p.U_mis_min:
+						U_all[i,j] = U
+					elif j in complements[i] and T == T_min:
+						print("Warning: Calculated hybridization energy between complements at lowest tempearture is below the minimum energy level.")
+
+			### only complements
 			else:
-				return efp.e_cut
+				for j in complements[i]:
+					deltaG = calcDeltaGcomp(seqs[i], seqs[j], modelDNA, structure_energy)
+					U = estimateUhyb(deltaG, p.r12_cut_hyb, T, fsolve)
+					if U >= p.U_mis_min:
+						U_all[i,j] = U
+					elif T == T_min:
+						print("Warning: Calculated hybridization energy between complements at lowest tempearture is below the minimum energy level.")
+
+		### uniform energies, only complements
+		else:
+			for j in complements[i]:
+				U_all[i,j] = U_hyb
 
 	### result
-	return calcEnergy
+	return U_all
 
 
-### set parameters and define energy function for optimizing positions
-def defineEfuncOpt(efp):
+### estimate hybridizaiton enthalpy from theory free energy
+def estimateUhyb(deltaG, r12_cut, T, fsolve):
 
-	### parameters for transition quadratics
-	a_flat = efp.m_cut/(2*(efp.d_cut-efp.d_swc))
-	b_flat = - (efp.m_cut*efp.d_swc)/(efp.d_cut-efp.d_swc)
-	c_flat = efp.e_cut-a_flat*efp.d_cut**2-b_flat*efp.d_cut
-	a_att = (efp.m_cut-efp.m_att)/(2*(efp.d_cut-efp.d_swc))
-	b_att = efp.m_att - ((efp.m_cut-efp.m_att)*efp.d_swc)/(efp.d_cut-efp.d_swc)
-	c_att = efp.e_cut-a_att*efp.d_cut**2-b_att*efp.d_cut
-	e_flat = a_flat*efp.d_swc**2 + b_flat*efp.d_swc + c_flat
-	e_att = a_att*efp.d_swc**2 + b_att*efp.d_swc + c_att
+	### calculate thermal energy
+	kT = 0.0138*(T+273.15)/6.96
 
-	### get real energy function
-	calcEnergyReal = defineEfuncReal(efp)
+	### box diameter for 1 mM
+	dbox = 11.8
 
-	### vectorized energy function
-	def calcEnergy(D, E_target):
-		E = np.ones(D.shape)*e_flat
-		mask1 = D < efp.d_cut
-		D1 = D[mask1]
-		E[mask1] = calcEnergyReal(D1)
-		mask2 = (D >= efp.d_cut) & (D < efp.d_swc) & (E_target >= efp.e_cut)
-		D2 = D[mask2]
-		E[mask2] = a_flat*D2**2 + b_flat*D2 + c_flat
-		mask3 = (D >= efp.d_cut) & (D < efp.d_swc) & (E_target < efp.e_cut)
-		D3 = D[mask3]
-		E[mask3] = a_att*D3**2 + b_att*D3 + c_att
-		mask4 = (D >= efp.d_swc) & (E_target < efp.e_cut)
-		D4 = D[mask4]
-		E[mask4] = e_att + efp.m_att*(D4-efp.d_swc)
-		return E
+	### adjust free energy for 1 mM
+	deltaG_mM = deltaG + 6.91
+
+	### calculate unbound partition function
+	R = dbox * (3/(4*np.pi)) ** (1/3)
+	Q2 = (4*np.pi/3) * (R**3 - r12_cut**3)
+
+	### function to solve: calculated/target free energy defference
+	def func(U):
+		U_tilde = U/kT
+		a = 2*np.exp(U_tilde) - (U_tilde**2 + 2*U_tilde + 2)
+		Q1 = 4*np.pi * r12_cut**3 * a / (U_tilde**3)
+		deltaG_mM_calc = -kT * np.log(Q1/Q2)
+		return deltaG_mM_calc - deltaG_mM
+
+	### solve
+	U_init = 10
+	U_opt = fsolve(func, U_init)[0]
 
 	### result
-	return calcEnergy, e_flat, e_att
-
-
-### find set of positions that satisfy the given pairwise energies
-def fitPositionsToEnergies(X0, E_mis_gt, efp):
-	print("Fitting misbinding positions...")
-	nbead = X0.shape[1]
-	ndim = X0.shape[0]
-
-	### initial energy function
-	calcEnergy, e_flat = defineEfuncOpt(efp)[:2]
-
-	### target energy
-	E_target = copy.deepcopy(E_mis_gt)
-	E_target[E_mis_gt==efp.e_cut] = e_flat
-
-	### optimize positions
-	p_opt = minimize(lossPos, X0.flatten(), method='BFGS', args=(E_target, calcEnergy, ndim))
-	X_opt = p_opt.x.reshape(ndim,-1)
-
-	### result
-	print(p_opt.message)
-	return X_opt
-
-
-### define loss function for optimizing positions
-def lossPos(x, E_target, calcEnergy, ndim):
-	X = x.reshape(ndim,-1)
-	E_pred = calcEnergy(getDistances(X), E_target)
-	return np.sum((E_pred - E_target)**2)
-
-
-### find energy function parameters that satisfy the given pairwise energies
-def fitEfuncToEnergies(X0, E_mis_gt, efp, nlevel):
-	print("Fitting misbinding energy function...")
-	nbead = X0.shape[1]
-	ndim = X0.shape[0]
-
-	### initial distances
-	D0 = getDistances(X0)
-
-	### target energy histogram
-	E_hist_target = np.histogram(E_mis_gt[E_mis_gt<efp.e_cut], bins=nlevel, range=(efp.e_min,efp.e_cut))[0]
-	E_hist_target[0] += sum(E_mis_gt<efp.e_min)
-
-	### initial parameters to adjust
-	x = [efp.d_swp, efp.d_cut, efp.e_swp, efp.m_min, efp.m_swp, efp.m_cut]
-	bounds = [[0.1,10], [0.1,10], [-12,-6], [0,20], [0,20], [0,10]]
-
-	### optimize energy function
-	efp_opt = copy.deepcopy(efp)
-	p_opt = differential_evolution(lossEfunc, bounds, args=(efp_opt, D0, E_hist_target, nlevel))
-
-	### result
-	print(p_opt.message)
-	return efp_opt
-
-
-### define loss function for optimizing energy function
-def lossEfunc(x, efp, D0, E_hist_target, nlevel):
-	efp.d_swp, efp.d_cut, efp.e_swp, efp.m_min, efp.m_swp, efp.m_cut = x
-	calcEnergy = defineEfuncReal(efp)
-	if calcEnergy == 0: return np.inf
-	E_mis_pred = calcEnergy(D0)
-	E_hist_pred = np.histogram(E_mis_pred[E_mis_pred<efp.e_cut], bins=nlevel, range=(efp.e_min,efp.e_cut))[0]
-	return np.sum(((E_hist_pred - E_hist_target))**2)
-
-
-### check if cubic function is monotonic over interval
-def checkCubicMonotonic(y0, y1, m0, m1, d):
-	A = 6*y0 + 3*d*m0 - 6*y1 + 3*d*m1
-	B = -6*y0 - 4*d*m0 + 6*y1 - 2*d*m1
-	C = d * m0
-
-	def g(t):
-		return A*t**2 + B*t + C
-
-	values = [g(0), g(1)]
-	if A != 0:
-		t_vertex = -B / (2*A)
-		if 0 <= t_vertex <= 1:
-			values.append(g(t_vertex))
-	return all(val >= 0 for val in values)
+	return U_opt
 
 
 ### get complimentary sequence
@@ -2393,62 +1210,25 @@ def getComplement(seq0):
 	return ''.join(comp[b] for b in reversed(seq0))
 
 
-### calculate interaction distances
-def getDistances(X):
-	i_idx, j_idx = np.triu_indices(X.shape[1], 1)
-	return np.linalg.norm(X[:,i_idx] - X[:,j_idx], axis=0)
+### calculate binding free energy from Santa Lucia parameters
+def calcDeltaGcomp(seq1, seq2, model, structure_energy):
+	deltaG = structure_energy(strands=[seq1,seq2], model=model, structure='((((((((+))))))))')
+	print(seq1,seq2,deltaG)
+	return deltaG
 
 
-### parameters for energy function
-class energyFuncParams:
+### calculate binding free energy from Santa Lucia parameters
+def calcDeltaGmis(seq1, seq2, model, mfe):
+	mfe_structures = mfe(strands=[seq1,seq2], model=model)
+	if len(mfe_structures) == 0: return 0
+	return mfe_structures[0].energy
 
-	### initialize
-	def __init__(self, p):
 
-		### energy bounds
-		self.e_min = -p.U_mis_max/6.96
-		self.e_cut = -p.U_mis_min/6.96
-
-		### efunc opt
-		self.d_swp = 0.26
-		self.d_cut = 0.92
-		self.e_swp = -8.71
-		self.m_min = 11.44
-		self.m_swp = 7.37
-		self.m_cut = 2.46
-
-		### pos opt
-		self.d_swc = 1.2
-		self.m_att = 1
-
-		if p.ncompFactor == 3:
-			### efunc opt
-			self.d_swp = 0.48
-			self.d_cut = 1.38
-			self.e_swp = -9.07
-			self.m_min = 5.87
-			self.m_swp = 5.02
-			self.m_cut = 2.04
-
-			### pos opt
-			self.d_swc = 1.8
-			self.m_att = 1
-
-		if p.ncompFactor == 4:
-			### efunc opt
-			self.d_swp = 0.63
-			self.d_cut = 1.78
-			self.e_swp = -9.57
-			self.m_min = 5.29
-			self.m_swp = 4.16
-			self.m_cut = 1.87
-
-			### pos opt
-			self.d_swc = 2.2
-			self.m_att = 1
-
-		if p.ncompFactor not in [1,2,3,4]:
-			print("Flag: Number of complementary factors not standard, using energy function for 2 complementary factors.")
+### see "hyb_energy_trend.py"
+def getDeltaGtrend(T):
+	slope = 0.1384
+	intercept = -14.87
+	return slope*T + intercept
 
 
 ################################################################################
@@ -2472,6 +1252,7 @@ def buildDNAfoldModel(cadFile, p):
 	backbone_neighbors = []
 	complements = []
 	vstrands = []
+	is_half_bead = []
 	is_crossover = []
 
 	### initialize bead index
@@ -2487,15 +1268,20 @@ def buildDNAfoldModel(cadFile, p):
 	### create bead
 	strands.append(0)
 	backbone_neighbors.append([-1,-1])
-	complements.append(-1)
+	complements.append([])
 	vstrands.append(vstrand)
+	is_half_bead.append(False)
 	is_crossover.append(False)
 
 	### error message
 	dir_3p = getDir3pScaf(scaffold[ni_scaffoldArr][0])
 	if not isFeatureLegal(ni_scaffoldArr, -dir_3p, nnt_bead_half):
-		print(f"Error: Scaffold 5' end not located at multiple-of-8 position (vstrand {vstrand}).\n")
+		print(f"Error: Scaffold 5' end not located at multiple-of-4 position (vstrand {vstrand}).\n")
 		sys.exit()
+
+	### identify half bead
+	if not isFeatureLegal(ni_scaffoldArr, -dir_3p, nnt_bead):
+		is_half_bead[-1] = True
 
 	### track along scaffold until 3' end eached
 	while scaffold[ni_scaffoldArr][4] != -1:
@@ -2522,22 +1308,33 @@ def buildDNAfoldModel(cadFile, p):
 			### create bead
 			strands.append(0)
 			backbone_neighbors.append([-1,-1])
-			complements.append(-1)
+			complements.append([])
 			vstrands.append(vstrand)
+			is_half_bead.append(False)
 			is_crossover.append(False)
 
 			### add backbone bonds
 			backbone_neighbors[bi_current][0] = bi_current-1
 			backbone_neighbors[bi_current-1][1] = bi_current
 
+			### identify half beads
+			if not isFeatureLegal(ni_scaffoldArr, -dir_3p, nnt_bead):
+				is_half_bead[-1] = True
+				is_half_bead[-2] = True
+
+		### udpate trackers
 		bi_prev = bi_current
 		vstrand_prev = vstrand
 
 	### error message
 	dir_3p = getDir3pScaf(scaffold[ni_scaffoldArr][0])
 	if not isFeatureLegal(ni_scaffoldArr, dir_3p, nnt_bead_half):
-		print(f"Error: Scaffold 3' end not located at multiple-of-8 position (vstrand {vstrand}).\n")
+		print(f"Error: Scaffold 3' end not located at multiple-of-4 position (vstrand {vstrand}).\n")
 		sys.exit()
+
+	### identify half bead
+	if not isFeatureLegal(ni_scaffoldArr, dir_3p, nnt_bead):
+		is_half_bead[-1] = True
 
 	### count scaffold beads
 	p.n_scaf = bi_current+1
@@ -2559,20 +1356,25 @@ def buildDNAfoldModel(cadFile, p):
 		### create bead
 		strands.append(sti+1)
 		backbone_neighbors.append([-1,-1])
-		complements.append(-1)
+		complements.append([])
 		vstrands.append(vstrand)
+		is_half_bead.append(False)
 		is_crossover.append(False)
+
+		### error message
+		dir_3p = getDir3pStap(staples[ni_staplesArr][0])
+		if not isFeatureLegal(ni_staplesArr, -dir_3p, nnt_bead_half):
+			print(f"Error: Staple 5' end not located at multiple-of-4 position (vstrand {vstrand}).\n")
+			sys.exit()
+
+		### identify half bead
+		if not isFeatureLegal(ni_staplesArr, -dir_3p, nnt_bead):
+			is_half_bead[-1] = True
 
 		### identify paired beads
 		if scaffold[ni_staplesArr][2] != -1 or scaffold[ni_staplesArr][4] != -1:
-			complements[scaffold[ni_staplesArr][6]] = bi_current
-			complements[bi_current] = scaffold[ni_staplesArr][6]
-
-		### error message
-		dir_3p = getDir3pStap(scaffold[ni_staplesArr][0])
-		if not isFeatureLegal(ni_staplesArr, -dir_3p, nnt_bead_half):
-			print(f"Error: Staple 5' end not located at multiple-of-8 position (vstrand {vstrand}).\n")
-			sys.exit()
+			complements[scaffold[ni_staplesArr][6]].append(bi_current)
+			complements[bi_current].append(scaffold[ni_staplesArr][6])
 
 		### track along staple until 3' end eached
 		while staples[ni_staplesArr][4] != -1:
@@ -2599,8 +1401,9 @@ def buildDNAfoldModel(cadFile, p):
 				### create bead
 				strands.append(sti+1)
 				backbone_neighbors.append([-1,-1])
-				complements.append(-1)
+				complements.append([])
 				vstrands.append(vstrand)
+				is_half_bead.append(False)
 				is_crossover.append(False)
 
 				### add backbone bonds
@@ -2608,25 +1411,40 @@ def buildDNAfoldModel(cadFile, p):
 				backbone_neighbors[bi_current-1][1] = bi_current
 				vstrands.append(vstrand)
 
-			### identify paired beads
-			if isFeatureLegal(ni_staplesArr, -dir_3p, nnt_bead_half):
-				if scaffold[ni_staplesArr][2] != -1 or scaffold[ni_staplesArr][4] != -1:
-					complements[scaffold[ni_staplesArr][6]] = bi_current
-					complements[bi_current] = scaffold[ni_staplesArr][6]
+				### identify half beads
+				if not isFeatureLegal(ni_staplesArr, -dir_3p, nnt_bead):
+					is_half_bead[-1] = True
+					is_half_bead[-2] = True
 
+				### identify paired beads
+				if scaffold[ni_staplesArr][2] != -1 or scaffold[ni_staplesArr][4] != -1:
+					complements[scaffold[ni_staplesArr][6]].append(bi_current)
+					complements[bi_current].append(scaffold[ni_staplesArr][6])
+
+			### identify additional paired beads
+			if scaffold[ni_staplesArr][2] != -1 or scaffold[ni_staplesArr][4] != -1:
+				if scaffold[ni_staplesArr][6] not in complements[bi_current]:
+					complements[scaffold[ni_staplesArr][6]].append(bi_current)
+					complements[bi_current].append(scaffold[ni_staplesArr][6])
+
+			### update trackers
 			bi_prev = bi_current
 			vstrand_prev = vstrand
 
 		### error message
-		dir_3p = getDir3pStap(scaffold[ni_staplesArr][0])
+		dir_3p = getDir3pStap(staples[ni_staplesArr][0])
 		if not isFeatureLegal(ni_staplesArr, dir_3p, nnt_bead_half):
-			print(f"Error: Staple 3' end not located at multiple-of-8 position (vstrand {vstrand}).\n")
+			print(f"Error: Staple 3' end not located at multiple-of-4 position (vstrand {vstrand}).\n")
 			sys.exit()
+
+		### identify half bead
+		if not isFeatureLegal(ni_staplesArr, dir_3p, nnt_bead):
+			is_half_bead[-1] = True
 
 	### count beads
 	p.n_ori = bi_current+1
 	p.n_stap = p.n_ori - p.n_scaf
-	p.nbead = p.n_scaf + p.n_stap*p.stap_copies
+	p.nbead = p.n_scaf + p.n_stap*p.ncopy_stap
 	print("Using " + str(p.n_scaf) + " scaffold beads and " + str(p.n_stap) + " staple beads.")
 
 	### identify crossovers
@@ -2650,7 +1468,7 @@ def buildDNAfoldModel(cadFile, p):
 	p.nstrand = max(strands)+1
 
 	### return results
-	return strands, backbone_neighbors, complements, is_crossover, p
+	return strands, backbone_neighbors, complements, is_half_bead, is_crossover, p
 
 
 ### extract necessary info from caDNAno file
@@ -2739,6 +1557,9 @@ def find(strand, index, list):
 	sys.exit()
 
 
+################################################################################
+### Utilify Functions
+
 ### get 3p direction for scaffold nucletide
 def getDir3pScaf(vstrand):
 	return 1 - 2*(vstrand % 2)
@@ -2754,28 +1575,41 @@ def isFeatureLegal(ni, dir_feature, nnt_bead):
 	return (2*ni+dir_feature+1)%(2*nnt_bead) == 0
 
 
+### get origami bead index from real bead index
+def rbi2obi(rbi, p):
+	if rbi < p.n_scaf:
+		return rbi
+	elif rbi < p.nbead:
+		return (rbi-p.n_scaf)%p.n_stap + p.n_scaf
+	else:
+		print("Error: Origami bead index not defined for the dummy atom.\n")
+
+
 ### adjust for scaffold cut location
-def shiftScaffold(complements, is_crossover, p):
+def shiftScaffold(complements, is_half_bead, is_crossover, p):
 
 	### initialize
 	complements_shifted = copy.deepcopy(complements)
+	is_half_bead_shifted = copy.deepcopy(is_half_bead)
 	is_crossover_shifted = copy.deepcopy(is_crossover)
 
 	### only for linear scaffolds with nonzero shift
 	if not p.circularScaf and p.scaf_shift != 0:
 
 		### adjust complements
-		for i in range(p.n_scaf):
-			complements_shifted[i] = complements[ np.mod(i+p.scaf_shift, p.n_scaf) ]
+		for bi in range(p.n_scaf):
+			complements_shifted[bi] = complements[ np.mod(i+p.scaf_shift, p.n_scaf) ]
 		for i in range(p.n_scaf,p.n_ori):
-			complements_shifted[i] = np.mod(complements[i]-p.scaf_shift, p.n_scaf)
+			comps = [ np.mod(comp-p.scaf_shift, p.n_scaf) for comp in complements[bi] ]
+			complements_shifted[bi] = comps
 
-		### adjust crossover
-		for i in range(p.n_scaf):
-			is_crossover_shifted[i] = is_crossover[ np.mod(i+p.scaf_shift, p.n_scaf) ]
+		### adjust half beads and crossovers
+		for bi in range(p.n_scaf):
+			is_half_bead_shifted[bi] = is_half_bead[ np.mod(bi+p.scaf_shift, p.n_scaf) ] 
+			is_crossover_shifted[bi] = is_crossover[ np.mod(bi+p.scaf_shift, p.n_scaf) ] 
 
 	### result
-	return complements_shifted, is_crossover_shifted
+	return complements_shifted, is_half_bead_shifted, is_crossover_shifted
 
 
 ### run the script

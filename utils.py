@@ -45,15 +45,22 @@ def getSimFolds(copiesFile=None, simFold=None):
 
 
 ### get random seeds
-def getRseeds(copiesFile=None, rseed=None):
+def getRseeds(copiesFile=None, rseed=None, rseed_seq=None):
 
 	### use copies file by default
 	if copiesFile is not None:
-		rseeds = readCopies(copiesFile)[1]
+		rseeds, rseeds_seq = readCopies(copiesFile)[1:]
 		nsim = len(rseeds)
 
-		### set random seeds if not copmpletely defined in copies file
-		if rseeds.count(None):
+		### use random seeds from copies file if fully defined
+		if not rseeds.count(None):
+
+			### warning if random seed given
+			if rseed is not None:
+				print("Flag: Copies file fully defines random seeds, not using given random seed.")
+
+		### set random seeds otherwise
+		else:
 			print("Flag: At least one random seed missing in copies file, using range starting from given random seed instead.")
 			
 			### warning if random seed not given
@@ -64,11 +71,26 @@ def getRseeds(copiesFile=None, rseed=None):
 			### set random seeds
 			rseeds = np.arange(rseed, rseed+nsim)
 
-		### warning if rseed also given
-		elif rseed is not None:
-			print("Flag: Copies file fully defines random seeds, not using given random seed.")
+		### use sequence random seeds from copies file if fully defined
+		if not rseeds_seq.count(None):
+
+			### warning if sequence random seed given
+			if rseed_seq is not None:
+				print("Flag: Copies file fully defines sequence random seeds, not using given sequence random seed.")
 	
-	### use random seed otherwise
+		### set sequence random seeds otherwise
+		else:
+			print("Flag: At least one sequence random seed missing in copies file, using given sequence random seed instead.")
+			
+			### warning if sequence random seed not given
+			if rseed_seq is None:
+				print("Flag: Sequence random seed not given, setting to 1.")
+				rseed_seq = 1
+
+			### set sequence random seeds
+			rseeds_seq = [rseed_seq]*nsim
+
+	### use given seeds if no copies file
 	else:
 
 		### set random seed if not given
@@ -76,11 +98,17 @@ def getRseeds(copiesFile=None, rseed=None):
 			print("Flag: Random seed not given, setting to 1.")
 			rseed = 1
 
+		### set sequence random seed if not given
+		if rseed_seq is None:
+			print("Flag: Sequence random seed not given, setting to 1.")
+			rseed_seq = 1
+
 		### set random seeds
 		rseeds = [ rseed ]
+		rseeds_seq = [ rseed_seq ]
 
 	### result
-	return rseeds
+	return rseeds, rseeds_seq
 
 
 ### read file containing simulation folder names and (optionally) random seeds
@@ -92,12 +120,15 @@ def readCopies(copiesFile):
 	nsim = len(content)
 	copyNames = [None]*nsim
 	rseeds = [None]*nsim
+	rseeds_seq = [None]*nsim
 	for i in range(nsim):
 		line = content[i].split()
 		copyNames[i] = line[0]
 		if len(line) > 1:
 			rseeds[i] = int(line[1])
-	return copyNames, rseeds
+		if len(line) > 2:
+			rseeds_seq[i] = int(line[2])
+	return copyNames, rseeds, rseeds_seq
 
 
 ### read oxdna configuration

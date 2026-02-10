@@ -56,12 +56,13 @@ def getRstapFile(desID, rstapTag):
 
 
 ### write file with a list of simulation names and random seeds
-def writeCopies(outFold, rseed, nsim):
+def writeCopies(outFold, rseeds, rseeds_seq):
 	copiesFile = outFold + "copies.txt"
+	nsim = len(rseeds)
 	outSimFolds = [None]*nsim
 	with open(copiesFile, 'w') as f:
 		for i in range(nsim):
-			f.write(f"sim{rseed+i:02.0f} {rseed+i}\n")
-			outSimFolds[i] = outFold + f"sim{rseed+i:02.0f}/"
+			f.write(f"sim{i+1:02.0f} {rseeds[i]} {rseeds_seq[i]}\n")
+			outSimFolds[i] = outFold + f"sim{i+1:02.0f}/"
 	return outSimFolds
 

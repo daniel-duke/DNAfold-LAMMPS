@@ -624,6 +624,180 @@ def magicPlot(pubReady=False):
 		plt.rcParams.update(paramsPub)
 
 
+### plot a nice line
+def plotLine(X, Y, title=None, figLabel='auto', Xlim='auto', Ylim='auto', Xlabel=None, Ylabel=None, **kwargs):
+
+	### additional keyword args
+	color		= None		if 'color' not in kwargs else kwargs['color']
+	linestyle	= '-'		if 'linestyle' not in kwargs else kwargs['linestyle']
+	marker		= None		if 'marker' not in kwargs else kwargs['marker']
+	markersize	= None		if 'markersize' not in kwargs else kwargs['markersize']
+	alpha		= None		if 'alpha' not in kwargs else kwargs['alpha']
+	zorder		= None		if 'zorder' not in kwargs else kwargs['zorder']
+	label		= None		if 'label' not in kwargs else kwargs['label']
+	E			= None		if 'E' not in kwargs else kwargs['E']
+	ecolor		= None		if 'ecolor' not in kwargs else kwargs['ecolor']
+	ecapsize	= None		if 'ecapsize' not in kwargs else kwargs['ecapsize']
+	elinewidth	= None		if 'elinewidth' not in kwargs else kwargs['elinewidth']
+	eshaded		= False		if 'eshaded' not in kwargs else kwargs['eshaded']
+	label		= None		if 'label' not in kwargs else kwargs['label']
+	ax			= None		if 'ax' not in kwargs else kwargs['ax']
+
+	### interpret input
+	if ax is not None:
+		if figLabel != 'auto' and figLabel is not None:
+			print("Warining: Unused figure label input.")
+			figLabel = None
+	elif figLabel == 'auto':
+		figLabel = "Line"
+
+	### initialize figure
+	if ax is not None:
+		plt.sca(ax)
+	else:
+		plt.figure(figLabel)
+	
+	### plot errorbars
+	if E is not None:
+		if not eshaded:
+			plt.errorbar(X, Y, E, fmt='none', ecolor=ecolor, capsize=ecapsize, linewidth=elinewidth, capthick=elinewidth)
+		else:
+			plt.fill_between(X, Y-E, Y+E, color=ecolor, alpha=0.2, linewidth=0)
+
+	### plot line
+	plt.plot(X, Y, color=color, linestyle=linestyle, marker=marker, markersize=markersize, alpha=alpha, zorder=zorder,label=label)
+
+	### format
+	if Xlim != 'auto':
+		plt.xlim(Xlim)
+	if Ylim != 'auto':
+		plt.ylim(Ylim)
+	if Xlabel is not None:
+		plt.xlabel(Xlabel)
+	if Ylabel is not None:
+		plt.ylabel(Ylabel)
+	if title is not None:
+		plt.title(title)
+
+
+### plot means
+def plotDists(As, X=None, title=None, figLabel='auto', Xlim='auto', Ylim='auto', Xlabel=None, Ylabel=None, **kwargs):
+
+	### additional keyword args
+	plotPoints		= 'auto'	if 'plotPoints' not in kwargs else kwargs['plotPoints']
+	plotViolin		= False		if 'plotViolin' not in kwargs else kwargs['plotViolin']
+	plotBox			= False		if 'plotBox' not in kwargs else kwargs['plotBox']
+	boxInViolin		= False		if 'boxInViolin' not in kwargs else kwargs['boxInViolin']
+	plotAvgs		= False		if 'plotAvgs' not in kwargs else kwargs['plotAvgs']
+	plotMeds		= True		if 'plotMeds' not in kwargs else kwargs['plotMeds']
+	color			= None		if 'color' not in kwargs else kwargs['color']
+	edgecolor		= 'grey'	if 'edgecolor' not in kwargs else kwargs['edgecolor']
+	alpha			= 0.4		if 'alpha' not in kwargs else kwargs['alpha']
+	edgealpha		= 1			if 'edgealpha' not in kwargs else kwargs['edgealpha']
+	pointalpha		= 0.1		if 'pointalpha' not in kwargs else kwargs['pointalpha']
+	flieralpha		= 0.6		if 'flieralpha' not in kwargs else kwargs['flieralpha']
+	label			= None		if 'label' not in kwargs else kwargs['label']
+	ax				= None		if 'ax' not in kwargs else kwargs['ax']
+
+	### ensure valid input
+	if isinstance(plotPoints, str) and plotPoints == 'auto':
+		plotPoints = True
+		if plotViolin or plotBox:
+			plotPoints = False
+	if plotPoints + plotViolin + plotBox != 1:
+		print("Flag: Skipping distributions plot - exactly one plot type (points, violin, box) should be true.")
+		return
+	if plotPoints and color is None:
+		color = 'purple'
+
+	### initialize figure
+	if ax is not None:
+		if figLabel != 'auto' and figLabel is not None:
+			print("Flag: Unused figure label input.")
+			figLabel = None
+	elif figLabel == 'auto':
+		figLabel = "Dists"
+
+	### initialize figure
+	if ax is not None:
+		plt.sca(ax)
+	else:
+		plt.figure(figLabel)
+
+	### transform into list of vectors
+	As = [ A for A in As ]
+	avgs = [ np.mean(A) for A in As ]
+	meds = [ np.median(A) for A in As ]
+
+	### point plot
+	if plotPoints:
+		stds = [ np.std(A) for A in As ]
+		lens = [ len(A) for A in As ]
+		Xs = np.repeat(X, lens)
+		ars.plotPoints(Xs, As, color='black', alpha=pointalpha, figLabel=figLabel)
+		if plotAvgs:
+			ars.plotPoints(X, avgs, S=12, E=stds, ecapsize=6, elinewidth=2, ecolor=color, figLabel=figLabel)
+		if plotMeds:
+			ars.plotPoints(X, meds, S=12, figLabel=figLabel)
+
+	### nice plot
+	if plotViolin or plotBox:
+		w = 0.5
+		if X is not None:
+			X_sorted = np.sort(X)
+			w = min(X_sorted[1:]-X_sorted[:-1])/2
+
+		### violin plot
+		if plotViolin:
+			vs = plt.violinplot(As, positions=X, widths=w, showextrema=False)
+			for vb in vs['bodies']:
+				vb.set_alpha(alpha)
+				vb.set_edgecolor('none')
+			vs = plt.violinplot(As, positions=X, widths=w, showextrema=False)
+			for vb in vs['bodies']:
+				vb.set_facecolor('none')
+				vb.set_alpha(edgealpha)
+				vb.set_edgecolor(edgecolor)
+
+			### box inside violin
+			if not boxInViolin:
+				if plotAvgs:
+					ars.plotPoints(X, avgs, color='black', figLabel=figLabel, zorder=3)
+				if plotMeds:
+					ars.plotPoints(X, meds, color='black', figLabel=figLabel, zorder=3)
+			else:
+				q1s, q3s = np.transpose([np.percentile(A, [25, 75]) for A in As])
+				mins = np.array([a.min() for a in As])
+				maxs = np.array([a.max() for a in As])
+				ars.plotPoints(X, meds, color='white', S=8, figLabel=figLabel, zorder=3)
+				plt.vlines(X, mins, maxs, color=edgecolor, alpha=edgealpha, linewidth=1)
+				plt.vlines(X, q1s, q3s, color='black', linewidth=4)
+
+		### box plot
+		if plotBox:
+			plt.boxplot(As, positions=X, widths=w, patch_artist=True, manage_ticks=False,
+				boxprops=dict(facecolor=color, alpha=alpha, edgecolor='none'),
+				medianprops=dict(color='none'), whiskerprops=dict(color='none'), capprops=dict(color='none'), flierprops=dict(color='none'))
+			plt.boxplot(As, positions=X, widths=w, patch_artist=True, manage_ticks=False,
+				medianprops=dict(color='black', linewidth=2),
+				boxprops=dict(facecolor='none', edgecolor=edgecolor, alpha=edgealpha),
+				whiskerprops=dict(color=edgecolor, alpha=edgealpha, linestyle='--'),
+				capprops=dict(color=edgecolor, alpha=edgealpha),
+				flierprops=dict(color=edgecolor, alpha=flieralpha))
+
+	### format
+	if Xlim != 'auto':
+		plt.xlim(Xlim)
+	if Ylim != 'auto':
+		plt.ylim(Ylim)
+	if Xlabel is not None:
+		plt.xlabel(Xlabel)
+	if Ylabel is not None:
+		plt.ylabel(Ylabel)
+	if title is not None:
+		plt.title(title)
+
+
 ### plot a nice histogram
 def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin='auto', Alim_plot='auto', Ylabel='auto', useDensity=False, rng=np.random, **kwargs):
 
@@ -665,7 +839,15 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 	std_label		= 'auto'	if 'std_label' not in kwargs else kwargs['std_label']
 	std_color		= 'red'		if 'std_color' not in kwargs else kwargs['std_color']
 	ax				= None		if 'ax' not in kwargs else kwargs['ax']
-	hush			= False		if 'hush' not in kwargs else kwargs['hush']
+	hush			= True		if 'hush' not in kwargs else kwargs['hush']
+
+	### clean data
+	A = np.asarray(A, dtype=float)
+	A = A[~np.isnan(A)]
+	if weights is not None:
+		weights = np.asarray(weights, dtype=float)
+		weights = weights[~np.isnan(A)]
+	N = len(A)
 
 	### determine whether plotting raw data
 	plotData = plotBins or plotSteps or plotLine
@@ -791,12 +973,6 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 	legend = False
 	if label or gauss_label or norm_label or logNorm_label or avg_label or med_label or std_label:
 		legend = True
-
-	### numpify data
-	A = np.asarray(A)
-	if weights is not None:
-		weights = np.asarray(weights)
-	N = len(A)
 
 	### calculate histogram
 	heights, edges = np.histogram(A, nbin, weights=weights, range=Alim_bin)
@@ -925,7 +1101,6 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 			patch = plt.fill_between(X, Y_lower/scale, Y_upper/scale, color=color, alpha=0.2, linewidth=0)
 			if gauss_color != 'match':
 				patch.set_color(gauss_color)
-
 
 	### normal fit
 	if plotNorm:
@@ -1212,7 +1387,11 @@ def optbins(A, maxM):
 
 ### calculate correlation time
 def calcCorrTime(A, hush=False):
-	acf = ars.calcAutocorr(A)
+	A = np.asarray(A, dtype=float)
+	if any(np.isnan(A)):
+		acf = ars.calcAutocorrSafe(A)
+	else:
+		acf = ars.calcAutocorr(A)
 
 	### Sokal window method
 	M = 5
@@ -1251,6 +1430,27 @@ def calcAutocorr(A):
 	acv = np.fft.ifft(psd).real[:N]
 	acv /= np.arange(N, 0, -1)
 	acf = acv / acv[0]
+	return acf
+
+
+### calculate autocorrelation function (with safe handling of missing values)
+def calcAutocorrSafe(A):
+	A = np.asarray(A, dtype=float)
+	valid = ~np.isnan(A)
+	Ac = A - np.nanmean(A)
+	acf = np.zeros(len(A))
+	acf[0] = 1.0
+	var = np.nansum(Ac[valid]**2)
+	if var == 0:
+		return acf
+	for k in range(1, len(A)):
+		v = valid[:-k] & valid[k:]
+		n_pairs = np.sum(v)
+		if n_pairs < 1:
+			acf[k] = 0.0
+			continue
+		num = np.sum(Ac[:-k][v] * Ac[k:][v])
+		acf[k] = num / var
 	return acf
 
 
@@ -1360,9 +1560,14 @@ def checkAllDummy(r):
 
 
 ### determine if file exists
-def checkFileExist(file, name="the", required=True):
+def checkFileExist(file, name="the", required=True, requireData=False):
 	if os.path.isfile(file):
-		return True
+		if not requireData or os.path.getsize(file):
+			return True
+		else:
+			print(f"Error: {name} file has no content:")
+			print(file + "\n")
+			sys.exit()
 	else:
 		if required:
 			print(f"Error: Could not find {name} file:")
@@ -1385,14 +1590,16 @@ def createEmptyFold(newFold):
 	os.makedirs(newFold)
 
 
-### render sequential array compactly
-def compressSeqArr(A):
+### render array compactly
+def compressArr(A):
 	if not ars.isarray(A):
 		return str(A)
 	elif len(A) == 1:
 		return str(A[0])
 	elif len(A) == 2:
 		return f"[{A[0]} {A[1]}]"
+	elif max(A) == min(A):
+		return f"[{A[0]} ... {A[0]}]"
 	elif all(A[i]+1 == A[i+1] for i in range(len(A)-1)):
 		return f"[{A[0]} ... {A[-1]}]"
 	else:
@@ -1420,5 +1627,60 @@ def isarray(x):
 	if isinstance(x, list) or isinstance(x, np.ndarray):
 		return True
 	return False
+
+
+### plot a some nice points
+def plotPoints(X, Y, title=None, figLabel="Points", Xlim='auto', Ylim='auto', Xlabel=None, Ylabel=None, **kwargs):
+	
+	### additional keyword args
+	S			= None		if 'S' not in kwargs else kwargs['S']
+	marker		= 'o'		if 'marker' not in kwargs else kwargs['marker']
+	color		= 'black'	if 'color' not in kwargs else kwargs['color']
+	edgecolor	= None		if 'edgecolor' not in kwargs else kwargs['edgecolor']
+	alpha		= None		if 'alpha' not in kwargs else kwargs['alpha']
+	zorder		= None		if 'zorder' not in kwargs else kwargs['zorder']
+	label		= None		if 'label' not in kwargs else kwargs['label']
+	E			= None		if 'E' not in kwargs else kwargs['E']
+	ecolor		= None		if 'ecolor' not in kwargs else kwargs['ecolor']
+	ecapsize	= None		if 'ecapsize' not in kwargs else kwargs['ecapsize']
+	elinewidth	= None		if 'elinewidth' not in kwargs else kwargs['elinewidth']
+	ax			= None		if 'ax' not in kwargs else kwargs['ax']
+
+	### interpret input
+	if ax is not None:
+		if figLabel != 'auto' and figLabel is not None:
+			print("Warining: Unused figure label input.")
+			figLabel = None
+	elif figLabel == 'auto':
+		figLabel = "Points"
+
+	### initialize figure
+	if ax is not None:
+		plt.sca(ax)
+	else:
+		plt.figure(figLabel)
+
+	### adjust markersize for scatter
+	if S is not None:
+		S = S**2 
+
+	### plot errorbars
+	if E is not None:
+		plt.errorbar(X, Y, E, fmt='none', ecolor=ecolor, capsize=ecapsize, linewidth=elinewidth, capthick=elinewidth)
+
+	### plot points
+	plt.scatter(X, Y, S, marker=marker, color=color, edgecolor=edgecolor, alpha=alpha, zorder=zorder, label=label)
+
+	### format
+	if Xlim != 'auto':
+		plt.xlim(Xlim)
+	if Ylim != 'auto':
+		plt.ylim(Ylim)
+	if Xlabel is not None:
+		plt.xlabel(Xlabel)
+	if Ylabel is not None:
+		plt.ylabel(Ylabel)
+	if title is not None:
+		plt.title(title)
 
 
