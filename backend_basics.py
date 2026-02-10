@@ -30,6 +30,7 @@ def main():
 	parser.add_argument('--simFold',		type=str,	default=None,	help='name of simulation folder, used if no copies file, defaults to current folder')
 	parser.add_argument('--geoFileName',	type=str,	default=None,	help='name of geometry file (default to geometry.in)')
 	parser.add_argument('--datFileName',	type=str,	default=None,	help='name of trajectory file (default to trajectory.dat)')
+	parser.add_argument('--hybFileName',	type=str,	default=None,	help='name of trajectory file (default to trajectory.dat)')
 	parser.add_argument('--nstep_skip',		type=float,	default=0,		help='number of recorded initial steps to skip')
 	parser.add_argument('--coarse_time',	type=int,	default=1,		help='coarse factor for time steps')
 	parser.add_argument('--nstep_max',		type=float,	default=0,		help='max number of recorded steps to use, excluding initial frame (0 for all)')
@@ -48,6 +49,7 @@ def main():
 	simFold = args.simFold
 	geoFileName = args.geoFileName
 	datFileName = args.datFileName
+	hybFileName = args.hybFileName
 	nstep_skip = int(args.nstep_skip)
 	coarse_time = args.coarse_time
 	nstep_max = int(args.nstep_max)
@@ -61,6 +63,8 @@ def main():
 		geoFileName = "geometry.in"
 	if datFileName is None:
 		datFileName = "trajectory.dat"
+	if hybFileName is None:
+		hybFileName = "hyb_params.dat"
 
 
 ################################################################################
@@ -142,13 +146,9 @@ def processGeo(geoFile):
 	n_scaf = sum(types==1)
 	nbead = len(types)-1
 	strands = molecules[:nbead]
-	compFactors = extras[:nbead]
-
-	### calculate complements
-	complements = getComplements(extras, n_scaf, nbead)
 
 	### get backbone bonds
-	bonds_backbone = bonds[bonds[:,0]!=2]
+	bonds_backbone = getBackboneBonds(bonds)
 
 	### determine if scaffold is circular
 	circularScaf = True if np.sum(bonds_backbone[:,1]<=n_scaf)==n_scaf else False
@@ -209,6 +209,17 @@ def writeHybStatus(outHybFile, hyb_status, dump_every):
 
 ################################################################################
 ### Calculation Managers
+
+### filter bonds array for backbone bonds
+def bonds_backbone = getBackboneBonds(bonds, molecules):
+	nbond = bonds.sahape[0]
+	is_backbone = np.zeros(nbone,dtype=int)
+	for i in range(nbond):
+		if bonds[i,0] == 1:
+			is_backbone = 1
+		elif molecules[bonds[i,1]-1] == molecules[bonds[i,2]-1]:
+
+
 
 ### use charges to get complimentary beads (for all beads)
 def getComplements(comp_tags, n_scaf, nbead):

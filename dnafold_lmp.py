@@ -38,7 +38,7 @@ def main():
 	if useDanielFiles:
 
 		### chose design
-		desID = "ds_bp064"			# design identification
+		desID = "16HB2x2x2"			# design identification
 		simTag = ""					# appended to desID to get name of output folder
 		simType = "experiment"		# prepended to desID to get name of output folder within standard location
 		rstapTag = None				# tag for reserved staples file (None for not reserving staples)
@@ -48,21 +48,21 @@ def main():
 		rseed_seq = 1				# random seed for sequence (None to match general random seed)
 
 		### choose parameters
-		nstep			= 1E7		# steps		- number of production steps
-		nstep_relax		= 1E5		# steps		- number of relaxation steps
-		dump_every		= 1E4		# steps		- number of steps between positions dumps
-		dbox			= 40		# nm		- periodic boundary diameter
-		T_init			= 60		# C			- initial temperature
-		T_final			= 20		# C			- final temperature
+		nstep			= 1E8		# steps		- number of production steps
+		nstep_relax		= 1E6		# steps		- number of relaxation steps
+		dump_every		= 1E5		# steps		- number of steps between positions dumps
+		dbox			= 60		# nm		- periodic boundary diameter
+		T_init			= 25		# C			- initial temperature
+		T_final			= 25		# C			- final temperature
 		ncopy_stap		= 1 		# int		- number of copies for each staple
 		circularScaf	= True		# bool		- whether the scaffold is circular
 		scaf_shift		= 0			# int		- if linear scaffold, bead shift for cut location (3' end chasing 5' end)
 		forceBind		= False		# bool		- whether to force hybridization (not applied if >1 staple copies)
 		startBound		= False		# bool		- whether to start at caDNAno positions
-		seqDepHyb		= True		# bool		- whether to use sequence dependent hybridization energies
+		seqDepHyb		= False		# bool		- whether to use sequence dependent hybridization energies
 		misbinding		= False		# bool		- whether to include misbinding (only scaf-stap currently)
-		nlevel_U		= 6			# int		- number of hybridization energy levels
-		nlevel_T		= 5			# int		- number of temperatures at which to define hybridization energy
+		nlevel_U		= 1			# int		- number of hybridization energy levels
+		nlevel_T		= 1			# int		- number of temperatures at which to define hybridization energy
 
 		### get input files
 		cadFile = utilsLocal.getCadFile(desID)
@@ -532,6 +532,7 @@ def writeInput(outSimFold, complements, is_half_bead, nhyb, nangle, p):
 	### calculated parameters
 	r12_cut_WCA = p.sigma*(2**(1/6))	# nm		- pairwise interaction force cutoff
 	gamma_t = 6*np.pi*0.8472*1.28		# ag/ns		- translational gamma
+	btype_dummy_hyb = 3 + p.nlevel_U	# int		- hybridization dummy bond type
 
 	### check neighbor list cutoff
 	if r12_cut_WCA + verlet_skin < r12_cut_react_bondPre:
@@ -1213,7 +1214,6 @@ def getComplement(seq0):
 ### calculate binding free energy from Santa Lucia parameters
 def calcDeltaGcomp(seq1, seq2, model, structure_energy):
 	deltaG = structure_energy(strands=[seq1,seq2], model=model, structure='((((((((+))))))))')
-	print(seq1,seq2,deltaG)
 	return deltaG
 
 
