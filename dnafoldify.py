@@ -10,9 +10,6 @@ import copy
 # this script reads a caDNAno file, makes the structure DNAfold compatible, 
   # and writes a new caDNAno file.
 
-## To Do
-# take care of loops
-
 ## Fundamental Assumptions
 # if both sides of a crossover have complements and the crossover is aligned,
   # the crossover is on-lattice, and thus any shift to one end of the crossover
@@ -36,6 +33,7 @@ class parameters:
 	avoidHalfBeads: bool = False
 	debug: bool = False
 	nshift: int = 0
+	optimize: bool = False
 
 ### start
 def main():
@@ -50,6 +48,7 @@ def main():
 	parser.add_argument('--avoidAligningEnds',	action='store_true',		help='whether to avoid aligning two complementary but unstacked ends')
 	parser.add_argument('--avoidHalfBeads',		action='store_true',		help='whether to use half beads')
 	parser.add_argument('--nshift',				type=int, default=0,		help='stop at Nth shift and print debug info (0 = disabled)')
+	parser.add_argument('--optimize',			action='store_true',		help='use global optimization instead of greedy shifting')
 
 	### set arguments
 	args = parser.parse_args()
@@ -61,7 +60,8 @@ def main():
 		avoidAligningEnds = args.avoidAligningEnds,
 		avoidHalfBeads = args.avoidHalfBeads,
 		nshift = args.nshift,
-		debug = args.debug)
+		debug = args.debug,
+		optimize = args.optimize)
 
 
 ################################################################################
@@ -78,7 +78,10 @@ def main():
 
 	### shift features to abide by the proper number of nucleotides per bead
 	if not p.cleanOnly:
-		scaffold, staples, colors_scaffold, colors_staples = DNAfoldify(scaffold, staples, colors_scaffold, colors_staples, p, j, loops)
+		if p.optimize:
+			scaffold, staples, colors_scaffold, colors_staples = DNAfoldifyOpt(scaffold, staples, colors_scaffold, colors_staples, p, j, loops)
+		else:
+			scaffold, staples, colors_scaffold, colors_staples = DNAfoldify(scaffold, staples, colors_scaffold, colors_staples, p, j, loops)
 
 	### write edited caDNAno file
 	writeCaDNAno(j, scaffold, staples, colors_scaffold, colors_staples, loops, p)
@@ -769,7 +772,627 @@ def shiftBridge(nts, ntCs, ni_ext, dir_3p, p):
 
 
 ################################################################################
-### Calculations
+### Global Optimization
+
+### enumerate all features (crossovers, ends, bridges) on both strands, legal and illegal
+### one feature per nucleotide (caDNAno guarantees at most one feature side per nucleotide)
+def enumerateAllFeatures(scaffold, staples, p):
+	features = []
+
+	### scaffold features
+	for ni in range(len(scaffold)):
+		if not isNucleotide(scaffold[ni]):
+			continue
+		dir_3p = getDir3pScaf(scaffold[ni][0])
+		if isDirectConn(scaffold[ni], 1, dir_3p) and isDirectConn(scaffold[ni], -1, dir_3p):
+			continue
+		if isNucleotideCrossover(scaffold[ni], dir_3p):
+			is_legal = not isIllegalCrossover(scaffold[ni], dir_3p, p)
+			features.append({'ni': ni, 'strand': 'scaffold', 'dir_3p': dir_3p,
+				'type': 'crossover', 'is_legal': is_legal})
+		elif isNucleotideEnd(scaffold[ni], dir_3p):
+			is_legal = not isIllegalEnd(scaffold[ni], dir_3p, p)
+			features.append({'ni': ni, 'strand': 'scaffold', 'dir_3p': dir_3p,
+				'type': 'end', 'is_legal': is_legal})
+		elif isNucleotideBridge(scaffold[ni], dir_3p):
+			is_legal = not isIllegalBridge(scaffold[ni], dir_3p, p)
+			features.append({'ni': ni, 'strand': 'scaffold', 'dir_3p': dir_3p,
+				'type': 'bridge', 'is_legal': is_legal})
+
+	### staple features
+	for ni in range(len(staples)):
+		if not isNucleotide(staples[ni]):
+			continue
+		dir_3p = getDir3pStap(staples[ni][0])
+		if isDirectConn(staples[ni], 1, dir_3p) and isDirectConn(staples[ni], -1, dir_3p):
+			continue
+		if isNucleotideCrossover(staples[ni], dir_3p):
+			is_legal = not isIllegalCrossover(staples[ni], dir_3p, p)
+			features.append({'ni': ni, 'strand': 'staple', 'dir_3p': dir_3p,
+				'type': 'crossover', 'is_legal': is_legal})
+		elif isNucleotideEnd(staples[ni], dir_3p):
+			is_legal = not isIllegalEnd(staples[ni], dir_3p, p)
+			features.append({'ni': ni, 'strand': 'staple', 'dir_3p': dir_3p,
+				'type': 'end', 'is_legal': is_legal})
+		elif isNucleotideBridge(staples[ni], dir_3p):
+			is_legal = not isIllegalBridge(staples[ni], dir_3p, p)
+			features.append({'ni': ni, 'strand': 'staple', 'dir_3p': dir_3p,
+				'type': 'bridge', 'is_legal': is_legal})
+
+	return features
+
+
+### build core groups for all features, deduplicate
+def buildAllCoreGroups(scaffold, staples, features, p):
+	grouped = set()		# (strand, ni) tuples to track grouped nucleotides
+	groups = []
+
+	for feat in features:
+		ni = feat['ni']
+		if (feat['strand'], ni) in grouped:
+			continue
+
+		### determine primary and complementary strands
+		if feat['strand'] == 'scaffold':
+			nts, ntCs = scaffold, staples
+			vstrand_ref = scaffold[ni][0]
+			dir_3p_ref = feat['dir_3p']
+			comp_strand = 'staple'
+		else:
+			nts, ntCs = staples, scaffold
+			vstrand_ref = staples[ni][0]
+			dir_3p_ref = feat['dir_3p']
+			comp_strand = 'scaffold'
+
+		### build core group
+		nis_core, niCs_core = buildGroupCore(nts, ntCs, ni, vstrand_ref, dir_3p_ref, p)
+
+		### check if any feature in this group is illegal
+		has_illegal = False
+		for ni_c in nis_core:
+			dir_3p = getDir3pRef(nts[ni_c][0], vstrand_ref, dir_3p_ref)
+			if not isNucleotideLegal(nts[ni_c], dir_3p, p):
+				has_illegal = True
+				break
+		if not has_illegal:
+			for ni_c in niCs_core:
+				dir_3p = getDir3pRef(ntCs[ni_c][0], vstrand_ref, -dir_3p_ref)
+				if not isNucleotideLegal(ntCs[ni_c], dir_3p, p):
+					has_illegal = True
+					break
+
+		### mark all core nucleotides as grouped with strand tags
+		for ni_c in nis_core:
+			grouped.add((feat['strand'], ni_c))
+		for ni_c in niCs_core:
+			grouped.add((comp_strand, ni_c))
+
+		### store group
+		groups.append({
+			'nis_core': nis_core,
+			'niCs_core': niCs_core,
+			'ni_rep': ni,
+			'vstrand_ref': vstrand_ref,
+			'dir_3p_ref': dir_3p_ref,
+			'strand': feat['strand'],
+			'has_illegal': has_illegal
+		})
+
+	return groups
+
+
+### compute candidate placements for a single core group
+def computeCandidates(nts, ntCs, colors, colorCs, group, p):
+	ni_rep = group['ni_rep']
+	vstrand_ref = group['vstrand_ref']
+	dir_3p_ref = group['dir_3p_ref']
+	dir_3p = getDir3pRef(nts[ni_rep][0], vstrand_ref, dir_3p_ref)
+
+	candidates = []
+
+	### if the group is already legal, add "stay put" candidate
+	if not group['has_illegal']:
+		candidates.append({
+			'dir_shift': 0,
+			'nnt_shift': 0,
+			'cost': 0,
+			'swept_nis': set(),
+			'swept_niCs': set(),
+			'feasible': True,
+			'ni_rep_after': ni_rep,
+			'swapped': False
+		})
+
+	### check if this nucleotide has a feature (needed for getDirHead)
+	has_feature = (isNucleotideCrossover(nts[ni_rep], dir_3p) or
+				   isNucleotideEnd(nts[ni_rep], dir_3p) or
+				   isNucleotideBridge(nts[ni_rep], dir_3p))
+
+	### if feature is on complement side, swap strands for the computation
+	swapped = False
+	if not has_feature:
+		dir_3p_c = getDir3pRef(ntCs[ni_rep][0], vstrand_ref, -dir_3p_ref)
+		has_feature_c = (isNucleotideCrossover(ntCs[ni_rep], dir_3p_c) or
+						 isNucleotideEnd(ntCs[ni_rep], dir_3p_c) or
+						 isNucleotideBridge(ntCs[ni_rep], dir_3p_c))
+		if has_feature_c:
+			### swap: complement becomes primary for this computation
+			nts, ntCs = ntCs, nts
+			colors, colorCs = colorCs, colors
+			dir_3p_ref = -dir_3p_ref
+			dir_3p = dir_3p_c
+			swapped = True
+		else:
+			return candidates
+
+	dir_head = getDirHead(nts[ni_rep], dir_3p)
+
+	### try each shift direction
+	for dir_shift in [dir_head, -dir_head]:
+		nts_copy = copy.deepcopy(nts)
+		ntCs_copy = copy.deepcopy(ntCs)
+		colors_copy = copy.deepcopy(colors)
+		colorCs_copy = copy.deepcopy(colorCs)
+
+		ni_curr = ni_rep
+		nnt_shift = 0
+		feasible = True
+
+		### shift until legal
+		max_shifts = 2 * p.nnt_bead
+		while nnt_shift < max_shifts:
+			### build full group for this shift
+			success, nis_full, niCs_full = buildGroupFull(
+				nts_copy, ntCs_copy, ni_curr, dir_shift, vstrand_ref, dir_3p_ref, p)
+			if not success:
+				feasible = False
+				break
+
+			### shift
+			nts_copy, colors_copy = shiftGroup(nts_copy, colors_copy, nis_full, dir_shift, vstrand_ref, dir_3p_ref)
+			ntCs_copy, colorCs_copy = shiftGroup(ntCs_copy, colorCs_copy, niCs_full, dir_shift, vstrand_ref, -dir_3p_ref)
+
+			ni_curr += dir_shift
+			nnt_shift += 1
+
+			### check if legal now
+			dir_3p_curr = getDir3pRef(nts_copy[ni_curr][0], vstrand_ref, dir_3p_ref)
+			if isNucleotideLegal(nts_copy[ni_curr], dir_3p_curr, p):
+				break
+
+		if nnt_shift >= max_shifts:
+			feasible = False
+
+		### compute swept region: all positions between original and target for each core nucleotide
+		swept_nis = set()
+		swept_niCs = set()
+		if feasible and nnt_shift > 0:
+			for ni_c in group['nis_core']:
+				for d in range(1, nnt_shift + 1):
+					swept_nis.add(ni_c + d * dir_shift)
+			for ni_c in group['niCs_core']:
+				for d in range(1, nnt_shift + 1):
+					swept_niCs.add(ni_c + d * dir_shift)
+
+		### compute cost: shift distance
+		cost = nnt_shift
+
+		candidates.append({
+			'dir_shift': dir_shift,
+			'nnt_shift': nnt_shift,
+			'cost': cost,
+			'swept_nis': swept_nis,
+			'swept_niCs': swept_niCs,
+			'feasible': feasible,
+			'ni_rep_after': ni_curr if feasible else None,
+			'swapped': swapped
+		})
+
+	return candidates
+
+
+### convert group-relative sets to absolute (scaffold, staple) sets
+def getAbsoluteSets(group, cand):
+	if group['strand'] == 'scaffold':
+		scaf_core, stap_core = group['nis_core'], group['niCs_core']
+		scaf_swept, stap_swept = cand['swept_nis'], cand['swept_niCs']
+	else:
+		scaf_core, stap_core = group['niCs_core'], group['nis_core']
+		scaf_swept, stap_swept = cand['swept_niCs'], cand['swept_nis']
+	### when swapped, swept sets are flipped relative to group strand
+	if cand['swapped']:
+		scaf_swept, stap_swept = stap_swept, scaf_swept
+	return scaf_core, stap_core, scaf_swept, stap_swept
+
+
+### build conflict graph between core groups
+def buildConflictGraph(groups, all_candidates, p):
+	n = len(groups)
+	edges = {}
+
+	### for each pair of groups, check if they could conflict
+	for i in range(n):
+		for j in range(i+1, n):
+			gi = groups[i]
+			gj = groups[j]
+
+			### quick pre-filter: must share a vstrand on the same strand to conflict
+			### get absolute scaffold/staple vstrand sets for each group
+			scaf_vs_i = set(ni // p.nnt_vstrand for ni in (gi['nis_core'] if gi['strand'] == 'scaffold' else gi['niCs_core']))
+			stap_vs_i = set(ni // p.nnt_vstrand for ni in (gi['niCs_core'] if gi['strand'] == 'scaffold' else gi['nis_core']))
+			scaf_vs_j = set(ni // p.nnt_vstrand for ni in (gj['nis_core'] if gj['strand'] == 'scaffold' else gj['niCs_core']))
+			stap_vs_j = set(ni // p.nnt_vstrand for ni in (gj['niCs_core'] if gj['strand'] == 'scaffold' else gj['nis_core']))
+
+			### if no shared vstrands on the same strand, skip
+			if not (scaf_vs_i & scaf_vs_j) and not (stap_vs_i & stap_vs_j):
+				continue
+
+			### distance pre-filter: closest same-strand nucleotides must be within 3*nnt_bead
+			### use absolute scaffold/staple sets
+			scaf_nis_i = gi['nis_core'] if gi['strand'] == 'scaffold' else gi['niCs_core']
+			stap_nis_i = gi['niCs_core'] if gi['strand'] == 'scaffold' else gi['nis_core']
+			scaf_nis_j = gj['nis_core'] if gj['strand'] == 'scaffold' else gj['niCs_core']
+			stap_nis_j = gj['niCs_core'] if gj['strand'] == 'scaffold' else gj['nis_core']
+
+			min_dist = math.inf
+			for ni_i in scaf_nis_i:
+				for ni_j in scaf_nis_j:
+					if ni_i // p.nnt_vstrand == ni_j // p.nnt_vstrand:
+						min_dist = min(min_dist, abs(ni_i - ni_j))
+			for ni_i in stap_nis_i:
+				for ni_j in stap_nis_j:
+					if ni_i // p.nnt_vstrand == ni_j // p.nnt_vstrand:
+						min_dist = min(min_dist, abs(ni_i - ni_j))
+			if min_dist > 3 * p.nnt_bead:
+				continue
+
+			### check candidate-level compatibility
+			cands_i = all_candidates[i]
+			cands_j = all_candidates[j]
+			compat = {}
+			has_incompatible = False
+
+			for ci, cand_i in enumerate(cands_i):
+				for cj, cand_j in enumerate(cands_j):
+					### both must be feasible
+					if not cand_i['feasible'] or not cand_j['feasible']:
+						compat[(ci, cj)] = False
+						has_incompatible = True
+						continue
+
+					### get absolute scaffold/staple sets for each candidate
+					scaf_core_i, stap_core_i, scaf_swept_i, stap_swept_i = getAbsoluteSets(gi, cand_i)
+					scaf_core_j, stap_core_j, scaf_swept_j, stap_swept_j = getAbsoluteSets(gj, cand_j)
+
+					shift_i = cand_i['nnt_shift'] * cand_i['dir_shift']
+					shift_j = cand_j['nnt_shift'] * cand_j['dir_shift']
+
+					scaf_shifted_i = set(ni + shift_i for ni in scaf_core_i)
+					stap_shifted_i = set(ni + shift_i for ni in stap_core_i)
+					scaf_shifted_j = set(ni + shift_j for ni in scaf_core_j)
+					stap_shifted_j = set(ni + shift_j for ni in stap_core_j)
+
+					### group i's swept region overlaps group j's core (original or shifted) — per strand
+					conflict_ij = (bool(scaf_swept_i & scaf_core_j) or bool(scaf_swept_i & scaf_shifted_j) or
+								   bool(stap_swept_i & stap_core_j) or bool(stap_swept_i & stap_shifted_j))
+
+					### group j's swept region overlaps group i's core (original or shifted) — per strand
+					conflict_ji = (bool(scaf_swept_j & scaf_core_i) or bool(scaf_swept_j & scaf_shifted_i) or
+								   bool(stap_swept_j & stap_core_i) or bool(stap_swept_j & stap_shifted_i))
+
+					### core positions overlap after both shifts — per strand
+					conflict_cores = (bool(scaf_shifted_i & scaf_shifted_j) or
+									  bool(stap_shifted_i & stap_shifted_j))
+
+					if conflict_ij or conflict_ji or conflict_cores:
+						compat[(ci, cj)] = False
+						has_incompatible = True
+					else:
+						compat[(ci, cj)] = True
+
+			if has_incompatible:
+				edges[(i, j)] = compat
+
+	return edges
+
+
+### find connected components in the conflict graph
+def findComponents(n_groups, edges):
+	adj = {i: set() for i in range(n_groups)}
+	for (i, j) in edges:
+		adj[i].add(j)
+		adj[j].add(i)
+
+	visited = set()
+	components = []
+
+	for node in range(n_groups):
+		if node in visited:
+			continue
+		### BFS
+		component = []
+		queue = [node]
+		visited.add(node)
+		while queue:
+			curr = queue.pop(0)
+			component.append(curr)
+			for neighbor in adj[curr]:
+				if neighbor not in visited:
+					visited.add(neighbor)
+					queue.append(neighbor)
+		components.append(component)
+
+	return components
+
+
+### solve a single connected component to find optimal candidate assignment
+def solveComponent(component, all_candidates, edges):
+	### singleton: just pick cheapest feasible candidate
+	if len(component) == 1:
+		idx = component[0]
+		best_cost = math.inf
+		best_ci = None
+		for ci, cand in enumerate(all_candidates[idx]):
+			if cand['feasible'] and cand['cost'] < best_cost:
+				best_cost = cand['cost']
+				best_ci = ci
+		return {idx: best_ci} if best_ci is not None else {}
+
+	### general solver: brute-force over all candidate combinations
+	### for small components this is fast (max ~3^6 = 729 combinations)
+	### build list of (group_idx, [candidate_indices])
+	group_cands = []
+	for idx in component:
+		feasible_cis = [ci for ci, c in enumerate(all_candidates[idx]) if c['feasible']]
+		group_cands.append((idx, feasible_cis))
+
+	### check if any group has no feasible candidates
+	for idx, cis in group_cands:
+		if not cis:
+			return {}	# infeasible component
+
+	### enumerate all combinations
+	best_assignment = None
+	best_cost = math.inf
+
+	def solve_recursive(pos, assignment, cost_so_far):
+		nonlocal best_assignment, best_cost
+
+		### pruning
+		if cost_so_far >= best_cost:
+			return
+
+		### base case: all groups assigned
+		if pos == len(group_cands):
+			if cost_so_far < best_cost:
+				best_cost = cost_so_far
+				best_assignment = dict(assignment)
+			return
+
+		idx, cis = group_cands[pos]
+
+		### try each candidate for this group
+		for ci in cis:
+			### check compatibility with all previously assigned groups
+			compatible = True
+			for prev_pos in range(pos):
+				prev_idx = group_cands[prev_pos][0]
+				prev_ci = assignment[prev_idx]
+
+				### check edge between idx and prev_idx
+				edge_key = (min(idx, prev_idx), max(idx, prev_idx))
+				if edge_key in edges:
+					compat = edges[edge_key]
+					if idx < prev_idx:
+						pair_key = (ci, prev_ci)
+					else:
+						pair_key = (prev_ci, ci)
+					if not compat.get(pair_key, True):
+						compatible = False
+						break
+
+			if compatible:
+				assignment[idx] = ci
+				cost_so_far_new = cost_so_far + all_candidates[idx][ci]['cost']
+				solve_recursive(pos + 1, assignment, cost_so_far_new)
+				del assignment[idx]
+
+	solve_recursive(0, {}, 0)
+	return best_assignment if best_assignment is not None else {}
+
+
+### apply all pre-computed placements
+def applyAllPlacements(scaffold, staples, colors_scaffold, colors_staples, groups, all_candidates, assignment, p):
+
+	### sort placements: apply rightward shifts from right to left, leftward shifts from left to right
+	### this prevents earlier shifts from displacing nucleotides needed by later shifts
+	sorted_assignments = []
+	for idx, ci in assignment.items():
+		cand = all_candidates[idx][ci]
+		if cand['nnt_shift'] == 0:
+			continue
+		sorted_assignments.append((idx, ci, groups[idx]['ni_rep'], cand['dir_shift']))
+
+	### rightward shifts (dir_shift > 0) should be applied from right to left (descending ni)
+	### leftward shifts (dir_shift < 0) should be applied from left to right (ascending ni)
+	sorted_assignments.sort(key=lambda x: -x[3] * x[2])
+
+	for idx, ci, _, _ in sorted_assignments:
+		cand = all_candidates[idx][ci]
+		group = groups[idx]
+
+		### determine primary and complementary strand arrays
+		if group['strand'] == 'scaffold':
+			nts, ntCs = scaffold, staples
+			colors, colorCs = colors_scaffold, colors_staples
+		else:
+			nts, ntCs = staples, scaffold
+			colors, colorCs = colors_staples, colors_scaffold
+
+		vstrand_ref = group['vstrand_ref']
+		dir_3p_ref = group['dir_3p_ref']
+		dir_shift = cand['dir_shift']
+
+		### if candidate was computed with swapped strands, swap here too
+		if cand.get('swapped', False):
+			nts, ntCs = ntCs, nts
+			colors, colorCs = colorCs, colors
+			dir_3p_ref = -dir_3p_ref
+
+		### use fixCore to apply the shift (adapts to live array state)
+		result = fixCore(nts, ntCs, colors, colorCs, group['ni_rep'],
+			dir_shift, vstrand_ref, dir_3p_ref, p)
+		if result is False:
+			print(f"Warning: fixCore failed for group at ni={group['ni_rep']}")
+		else:
+			success, nnt_shift, nts, ntCs, colors, colorCs, displacements, displacementCs = result
+
+		### swap back if we swapped
+		if cand.get('swapped', False):
+			nts, ntCs = ntCs, nts
+			colors, colorCs = colorCs, colors
+
+		### write back to scaffold/staples
+		if group['strand'] == 'scaffold':
+			scaffold, staples = nts, ntCs
+			colors_scaffold, colors_staples = colors, colorCs
+		else:
+			staples, scaffold = nts, ntCs
+			colors_staples, colors_scaffold = colors, colorCs
+
+	return scaffold, staples, colors_scaffold, colors_staples
+
+
+### global optimization orchestrator
+def DNAfoldifyOpt(scaffold, staples, colors_scaffold, colors_staples, p, j=None, loops=None):
+
+	### Phase 1: enumerate all features
+	print("Global optimization: enumerating features...")
+	features = enumerateAllFeatures(scaffold, staples, p)
+	n_illegal = sum(1 for f in features if not f['is_legal'])
+	n_total = len(features)
+	if p.debug:
+		print(f"  Found {n_total} features ({n_illegal} illegal)")
+
+	### Phase 2: build and deduplicate core groups
+	print("Global optimization: building core groups...")
+	groups = buildAllCoreGroups(scaffold, staples, features, p)
+	n_groups = len(groups)
+	n_illegal_groups = sum(1 for g in groups if g['has_illegal'])
+	if p.debug:
+		print(f"  Found {n_groups} core groups ({n_illegal_groups} with illegal features)")
+
+	### Phase 3: compute candidates for each group
+	print("Global optimization: computing candidates...")
+	all_candidates = []
+	for group in groups:
+		if group['strand'] == 'scaffold':
+			nts, ntCs = scaffold, staples
+			colors, colorCs = colors_scaffold, colors_staples
+		else:
+			nts, ntCs = staples, scaffold
+			colors, colorCs = colors_staples, colors_scaffold
+		cands = computeCandidates(nts, ntCs, colors, colorCs, group, p)
+		all_candidates.append(cands)
+
+	### Phase 4: build conflict graph
+	print("Global optimization: building conflict graph...")
+	edges = buildConflictGraph(groups, all_candidates, p)
+	if p.debug:
+		print(f"  Found {len(edges)} conflict edges")
+
+	### Phase 5: decompose and solve
+	print("Global optimization: solving...")
+	components = findComponents(n_groups, edges)
+	assignment = {}
+
+	n_singletons = 0
+	n_multi = 0
+	max_component = 0
+	for component in components:
+		if len(component) == 1:
+			n_singletons += 1
+		else:
+			n_multi += 1
+			max_component = max(max_component, len(component))
+		result = solveComponent(component, all_candidates, edges)
+
+		### fallback: if solver found no valid assignment, pick cheapest candidate per group independently
+		if not result:
+			has_illegal_in_component = any(groups[idx]['has_illegal'] for idx in component)
+			if has_illegal_in_component:
+				print(f"Warning: Falling back to greedy for infeasible component of {len(component)} groups")
+			result = {}
+			for idx in component:
+				best_cost = math.inf
+				best_ci = None
+				for ci, cand in enumerate(all_candidates[idx]):
+					if cand['feasible'] and cand['cost'] < best_cost:
+						best_cost = cand['cost']
+						best_ci = ci
+				if best_ci is not None:
+					result[idx] = best_ci
+
+		assignment.update(result)
+
+	if p.debug:
+		print(f"  {n_singletons} singletons, {n_multi} multi-group components (largest: {max_component})")
+
+	### compute total cost
+	total_cost = sum(all_candidates[idx][ci]['cost'] for idx, ci in assignment.items())
+	print(f"Global optimization: total cost = {total_cost}")
+
+	### Phase 6: apply all placements
+	print("Global optimization: applying placements...")
+	scaffold, staples, colors_scaffold, colors_staples = applyAllPlacements(
+		scaffold, staples, colors_scaffold, colors_staples, groups, all_candidates, assignment, p)
+
+	### Phase 7: repair pass — fix any features made illegal by displacement cascades
+	n_repairs = 0
+	for ni in range(len(scaffold)):
+		if not isNucleotide(scaffold[ni]):
+			continue
+		dir_3p = getDir3pScaf(scaffold[ni][0])
+		if isIllegalCrossover(scaffold[ni], dir_3p, p) or isIllegalEnd(scaffold[ni], dir_3p, p) or isIllegalBridge(scaffold[ni], dir_3p, p):
+			scaffold, staples, colors_scaffold, colors_staples = fixFull(
+				scaffold, staples, colors_scaffold, colors_staples,
+				n_repairs, ni, dir_3p, p, j, loops)
+			n_repairs += 1
+	for ni in range(len(staples)):
+		if not isNucleotide(staples[ni]):
+			continue
+		dir_3p = getDir3pStap(staples[ni][0])
+		if isIllegalCrossover(staples[ni], dir_3p, p) or isIllegalEnd(staples[ni], dir_3p, p) or isIllegalBridge(staples[ni], dir_3p, p):
+			staples, scaffold, colors_staples, colors_scaffold = fixFull(
+				staples, scaffold, colors_staples, colors_scaffold,
+				n_repairs, ni, dir_3p, p, j, loops)
+			n_repairs += 1
+	if n_repairs > 0:
+		print(f"Global optimization: repaired {n_repairs} features displaced by cascades")
+
+	### verify all features are now legal
+	n_still_illegal = 0
+	for ni in range(len(scaffold)):
+		if isNucleotide(scaffold[ni]):
+			dir_3p = getDir3pScaf(scaffold[ni][0])
+			if not isNucleotideLegal(scaffold[ni], dir_3p, p):
+				n_still_illegal += 1
+	for ni in range(len(staples)):
+		if isNucleotide(staples[ni]):
+			dir_3p = getDir3pStap(staples[ni][0])
+			if not isNucleotideLegal(staples[ni], dir_3p, p):
+				n_still_illegal += 1
+
+	if n_still_illegal > 0:
+		print(f"Warning: {n_still_illegal} features still illegal after global optimization")
+	else:
+		print("Global optimization: all features legal!")
+
+	return scaffold, staples, colors_scaffold, colors_staples
+
+
+################################################################################
+### Greedy Calculations
 
 ### adjust all nucleotides one-by-one
 def DNAfoldify(scaffold, staples, colors_scaffold, colors_staples, p, j=None, loops=None):

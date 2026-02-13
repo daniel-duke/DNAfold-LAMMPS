@@ -158,32 +158,13 @@ def readTop(topFile):
 	return strands, nba_total
 
 
-### read misbinding cutoffs and energies file
-def readMis(misFile):
-	ars.checkFileExist(misFile, "misbinding")
-	with open(misFile) as f:
-		content = f.readlines()
-	nmisBond = len(content)
-	mis_d2_cuts = np.zeros(nmisBond)
-	Us_mis = np.zeros(nmisBond)
-	for i in range(nmisBond):
-		line = content[i].split()
-		mis_d2_cuts[i] = line[0]
-		Us_mis[i] = line[1]
-	return mis_d2_cuts, Us_mis
-
-
 ### read hybridization status file
-def readHybStatus(hybFile, nstep_skip=0, coarse_time=1, nstep_max='all', **kwargs):
+def readHybStatus(hybFile, sizes, nstep_skip=0, coarse_time=1, nstep_max='all', **kwargs):
 
 	### added keyword args
 	n_read			= 'all'		if 'n_read' not in kwargs else kwargs['n_read']
-	mis_status		= 'none'	if 'mis_status' not in kwargs else kwargs['mis_status']
+	includeMis		= False		if 'includeMis' not in kwargs else kwargs['includeMis']
 	getUsedEvery	= False		if 'getUsedEvery' not in kwargs else kwargs['getUsedEvery']
-
-	### notes
-	# misbinding status describes how to handle misbonds, specifically whether to count them as 
-	  # nothing (none, set to 0), hybridizations (hyb, set to 1), or misbonds (mis, keep at 1.XX)
 	
 	### load hyb status file
 	print("Loading hybridization status...")
@@ -213,6 +194,9 @@ def readHybStatus(hybFile, nstep_skip=0, coarse_time=1, nstep_max='all', **kwarg
 		sys.exit()
 	if isinstance(n_read, str) and n_read == 'all':
 		n_read = nbead
+	elif n_read > nbead:
+		print(f"Error: Cannot read hybridization status - requested more beads than exist in the simulation ({nbead}).\n")
+		sys.exit()
 	elif not ars.isinteger(n_read):
 		print("Error: Cannot read hybridization status - number of beads to read must be 'all' or integer.\n")
 		sys.exit()
@@ -226,21 +210,13 @@ def readHybStatus(hybFile, nstep_skip=0, coarse_time=1, nstep_max='all', **kwarg
 	hyb_status = np.zeros((nstep_used,n_read))
 	for i in range(nstep_used):
 		for j in range(n_read):
-			if j >= nbead:
-				print(f"Error: Cannot read hybridization status - requested bead index {j} exceeds the number of beads in the simulation ({nbead}).\n")
-				sys.exit()
-			hyb_status[i,j] = content[(nbead+1)*(nstep_skip+i*coarse_time)+1+j].split()[1]
+			line = content[(nbead+1)*(nstep_skip+i*coarse_time)+1+j].split()
+			if int(line[1]) == sizes[j]:
+				hyb_status[i,j] = 1
+			elif includeMis and int(line[1])+int(line[2]) == sizes[j]:
+				hyb_status[i,j] = 1
 		if i%1000 == 0 and i != 0:
 			print(f"Processed {i} steps...")
-
-	### adjust misbinding values
-	if mis_status == 'hyb':
-		hyb_status[hyb_status>1] = 1
-	elif mis_status == 'none':
-		hyb_status[hyb_status>1] = 0
-	elif mis_status != 'mis':
-		print("Error: Unrecognized misbinding status.\n")
-		sys.exit()
 
 	### result
 	output = [ hyb_status ]

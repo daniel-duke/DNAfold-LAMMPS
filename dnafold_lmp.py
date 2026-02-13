@@ -32,13 +32,13 @@ import os
 def main():
 
 	### where to get files
-	useDanielFiles = True
+	useDanielFiles = False
 
 	### special code to make Daniel happy
 	if useDanielFiles:
 
 		### chose design
-		desID = "16HB2x2x2"			# design identification
+		desID = "2HBx4"				# design identification
 		simTag = ""					# appended to desID to get name of output folder
 		simType = "experiment"		# prepended to desID to get name of output folder within standard location
 		rstapTag = None				# tag for reserved staples file (None for not reserving staples)
@@ -48,12 +48,12 @@ def main():
 		rseed_seq = 1				# random seed for sequence (None to match general random seed)
 
 		### choose parameters
-		nstep			= 1E8		# steps		- number of production steps
-		nstep_relax		= 1E6		# steps		- number of relaxation steps
-		dump_every		= 1E5		# steps		- number of steps between positions dumps
-		dbox			= 60		# nm		- periodic boundary diameter
-		T_init			= 25		# C			- initial temperature
-		T_final			= 25		# C			- final temperature
+		nstep			= 1E7		# steps		- number of production steps
+		nstep_relax		= 1E5		# steps		- number of relaxation steps
+		dump_every		= 1E4		# steps		- number of steps between positions dumps
+		dbox			= 40		# nm		- periodic boundary diameter
+		T_init			= 60		# C			- initial temperature
+		T_final			= 20		# C			- final temperature
 		ncopy_stap		= 1 		# int		- number of copies for each staple
 		circularScaf	= True		# bool		- whether the scaffold is circular
 		scaf_shift		= 0			# int		- if linear scaffold, bead shift for cut location (3' end chasing 5' end)
@@ -61,8 +61,8 @@ def main():
 		startBound		= False		# bool		- whether to start at caDNAno positions
 		seqDepHyb		= False		# bool		- whether to use sequence dependent hybridization energies
 		misbinding		= False		# bool		- whether to include misbinding (only scaf-stap currently)
-		nlevel_U		= 1			# int		- number of hybridization energy levels
-		nlevel_T		= 1			# int		- number of temperatures at which to define hybridization energy
+		nlevel_U		= 5			# int		- number of hybridization energy levels
+		nlevel_T		= 6			# int		- number of temperatures at which to define hybridization energy
 
 		### get input files
 		cadFile = utilsLocal.getCadFile(desID)
@@ -291,7 +291,8 @@ def readInput(inFile=None, cadFile=None, rstapFile=None, oxFiles=None, nstep=Non
 	### get reserved staples file
 	rstapFile = params['rstapFile']
 	del params['rstapFile']
-	ars.checkFileExist(cadFile,"reserved staples")
+	if rstapFile is not None:
+		ars.checkFileExist(rstapFile,"reserved staples")
 	params['reserveStap'] = False if rstapFile is None else True
 
 	### get topology file
@@ -325,7 +326,7 @@ def readInput(inFile=None, cadFile=None, rstapFile=None, oxFiles=None, nstep=Non
 
 ### read reserved staples file
 def readRstap(rstapFile, p):
-	is_reserved_strand = [ False for i in range(p.nstrand) ]
+	is_reserved_strand = np.zeros(p.nstrand, dtype=bool)
 
 	### skip if not reserving staples
 	if not p.reserveStap:
@@ -349,7 +350,7 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_half_bea
 	### initailize positions
 	if p.startBound:
 		stap_offset = 0.01
-		if sum(is_half_bead) > 0:
+		if sum(is_half_bead>0) > 0:
 			print("Error: Cannot start bound with half beads.")
 			sys.exit()
 		if oxFiles is not None:
@@ -366,13 +367,13 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_half_bea
 	### initialize
 	molecules = np.ones(p.nbead,dtype=int)
 	types = np.ones(p.nbead,dtype=int)
-	size = 2*np.ones(p.nbead,dtype=float)
+	size = np.ones(p.nbead,dtype=float)
 	hyb_status = np.zeros(p.nbead,dtype=float)
 	bonds = np.zeros((0,3),dtype=int)
 	angles = np.zeros((0,4),dtype=int)
 
-	### adjustments for all beads
-	size[is_half_bead] = 1
+	### adjust size for whole beads
+	size[is_half_bead==0] = 2
 
 	### adjustments for staples
 	for ci in range(p.ncopy_stap):
@@ -413,7 +414,7 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_half_bea
 		for comp in complements[bi]:
 			nhyb += 1
 			if not is_reserved_strand[strands[comp]] and (p.forceBind or p.startBound):
-				type = 2
+				type = 3
 				atom1 = bi + 1
 				atom2 = comp + 1
 				bonds = np.append(bonds,[[type,atom1,atom2]],axis=0)
@@ -441,30 +442,20 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_half_bea
 					if (not any([ is_reserved_strand[strands[comp]] for comp in complements[bi_5p] ]) and
 						not any([ is_reserved_strand[strands[comp]] for comp in complements[bi] ]) and
 						not any([ is_reserved_strand[strands[comp]] for comp in complements[bi_5p] ]) ):
-						if p.circularScaf or (bi != 0 and bi != p.n_scaf-1):
-							type = is_crossover[bi] + 1
-							atom1 = bi_5p +  1
-							atom2 = bi + 1
-							atom3 = bi_3p + 1
-							angles = np.append(angles,[[type,atom1,atom2,atom3]],axis=0)
-
-	### dummy atom
-	r = np.vstack([r,np.zeros(3)])
-	molecules = np.append(molecules,0)
-	types = np.append(types,3)
-	size = np.append(size,0)
-	hyb_status = np.append(hyb_status,0)
-	is_crossover = np.append(is_crossover,0)
+						type = is_crossover[bi] + 1
+						atom1 = bi_5p +  1
+						atom2 = bi + 1
+						atom3 = bi_3p + 1
+						angles = np.append(angles,[[type,atom1,atom2,atom3]],axis=0)
 
 	### compile extras
 	extras = np.column_stack((size,hyb_status,is_crossover))
 
 	### write geometry file
 	outGeoFile = outSimFold + "geometry.in"
-	ars.writeGeo(outGeoFile, p.dbox, r, molecules, types, bonds, angles, nbondType=3+p.nlevel_U, nangleType=2, extras=extras, x_precision=4, e_precision=0)
+	ars.writeGeo(outGeoFile, p.dbox, r, molecules, types, bonds, angles, natomType=3, nbondType=3+p.nlevel_U, nangleType=2, extras=extras, x_precision=4, e_precision=0)
 
-	### return positions (without dummy atom)
-	r = r[0:p.nbead]
+	### return positions
 	return r, nhyb, nangle
 
 
@@ -524,7 +515,7 @@ def writeInput(outSimFold, complements, is_half_bead, nhyb, nangle, p):
 	r12_cut_react_bondHyb	= 2		# nm			- cutoff radius for hybridization bonds
 	r12_cut_react_bondPre	= 4		# nm			- cutoff radius for pre bonds
 	dtheta_cut_react		= 30	# deg			- maximum angle deviation from equilibrium
-	k_theta_crossover		= 38	# kcal/mol/rad2	- maximum angle deviation from equilibrium
+	k_theta_crossover		= 38	# kcal/mol/rad2	- bending constant for crossovers
 	comm_cut				= 7		# nm			- communication cutoff
 	U_barrier_comm			= 10	# kcal/mol		- energy barrier to exceeding communication cutoff
 	F_forceBind				= 1		# kcal/mol/nm	- force to apply for forced binding
@@ -617,9 +608,9 @@ def writeInput(outSimFold, complements, is_half_bead, nhyb, nangle, p):
 
 		### group atoms
 		f.write(
-		   f"group           real id <= {p.nbead}\n"
 			"group           scaf type 1\n"
 			"group           stap type 2\n"
+		   f"group           mobile type 1 2\n"
 		   f"thermo          {int(p.dump_every*10)}\n")
 
 		### temperature
@@ -631,19 +622,19 @@ def writeInput(outSimFold, complements, is_half_bead, nhyb, nangle, p):
 		### relax everything
 		if p.nstep_relax > 0: f.write(
 			"## Relaxation\n"
-		   f"fix             tstat1 real langevin {p.T_relax+273.15} {p.T_init+273.15} {1/gamma_t:0.4f} {p.rseed}\n"
-			"fix             tstat2 real nve\n"
+		   f"fix             tstat mobile langevin {p.T_relax+273.15} {p.T_init+273.15} {1/gamma_t:0.4f} {p.rseed}\n"
+			"fix             move mobile nve\n"
 		   f"timestep        {p.dt}\n"
 		   f"run             {int(p.nstep_relax)}\n"
-			"unfix           tstat1\n"
-			"unfix           tstat2\n"
+			"unfix           tstat\n"
+			"unfix           move\n"
 			"reset_timestep  0\n\n")
 
 		### reactions
 		f.write(
 			"## Reactions\n"
 		   f"fix             dna1 all dnafold/bond/pre {int(react_every_bondPre)} {r12_cut_react_bondPre:.2f} {btype_dummy_hyb} hyb_params.txt v_T\n"
-		   f"fix             dna2 all dnafold/bond/half {int(react_every_bondHalf)} {r12_cut_react_bondPre:.2f} {btype_dummy_hyb} \n"
+		   f"fix             dna2 all dnafold/bond/half {int(react_every_bondHalf)} {r12_cut_react_bondPre:.2f} {btype_dummy_hyb}\n"
 		   f"fix             dna3 all dnafold/bond/hyb {int(react_every_bondHyb)} {r12_cut_react_bondHyb:.2f} {btype_dummy_hyb} hyb_params.txt v_T\n"
 		   f"fix             dna4 scaf dnafold/angle/hyb {int(react_every_angleAct)} {dtheta_cut_react}\n"
 		   f"fix             dna5 scaf dnafold/angle/lp {int(react_every_angleLp)} {p.r12_eq:0.2f} lp_params.txt v_T\n\n")
@@ -667,30 +658,29 @@ def writeInput(outSimFold, complements, is_half_bead, nhyb, nangle, p):
 		if p.debug:
 			f.write(
 			"## Debugging\n"
-			"compute         compDB1 all bond/local dist engpot\n"
-			"compute         compDB2 all property/local btype batom1 batom2\n"
-		   f"dump            dumpDB all local {int(p.dump_every)} dump_bonds.dat index c_compDB1[1] c_compDB1[2] c_compDB2[1] c_compDB2[2] c_compDB2[3] \n"
-			"dump_modify     dumpDB sort 4 append yes\n"
-			"compute         compDA1 all angle/local theta eng\n"
-			"compute         compDA2 all property/local atype aatom1 aatom2 aatom3\n"
-		   f"dump            dumpDA all local {int(p.dump_every)} dump_angles.dat index c_compDA1[1] c_compDA1[2] c_compDA2[1] c_compDA2[2] c_compDA2[3] c_compDA2[4]\n"
-			"dump_modify     dumpDA sort 4 append yes\n"
-		   f"dump            dumpDH all custom {int(p.dump_every)} dump_hyb_status.dat id i_size i_hyb_status\n"
-			"dump_modify     dumpDH sort id\n\n")
+			"compute         DA1 all angle/local theta eng\n"
+			"compute         DA2 all property/local atype aatom1 aatom2 aatom3\n"
+		   f"dump            DA all local {int(p.dump_every)} dump_angles.dat index c_DA1[*] c_DA2[*]\n"
+			"dump_modify     DA append yes\n"
+		   f"dump            DH all custom {int(p.dump_every)} dump_hyb_status.dat id i_size i_hyb_status\n"
+			"dump_modify     DH sort id append yes\n\n")
 
 		### production
 		f.write(
-			"## Production\n"
-		   f"fix             tstat real langevin {p.T_init+273.15} {p.T_final+273.15} {1/gamma_t:0.4f} {p.rseed}\n"
-			"fix             move real nve\n"
-		   f"timestep        {p.dt}\n"
-		   f"dump            dumpT real custom {int(p.dump_every)} trajectory.dat id mol xs ys zs\n"
-			"dump_modify     dumpT sort id append yes\n"
+			"## Output\n"
+		   f"dump            T all custom {int(p.dump_every)} trajectory.dat id mol xs ys zs\n"
+			"dump_modify     T sort id append yes\n"
+			"compute         B all property/local btype batom1 batom2\n"
+		   f"dump            B all local {int(p.dump_every)} dump_bonds.dat index c_B[*] \n"
+			"dump_modify     B append yes\n"
 		   f"restart         {int(p.dump_every/2)} restart_binary1.out restart_binary2.out\n\n")
 
 		### run the simulation
 		f.write(
-			"## Go Time\n"
+			"## Production\n"
+		   f"fix             tstat mobile langevin {p.T_init+273.15} {p.T_final+273.15} {1/gamma_t:0.4f} {p.rseed}\n"
+			"fix             move mobile nve\n"
+		   f"timestep        {p.dt}\n"
 		   f"run             {int(p.nstep)}\n"
 			"write_data      restart_geometry.out\n\n")
 
@@ -768,7 +758,7 @@ def writeHybParams(outSimFold, complements, is_half_bead, U_hyb_levels, p):
 
 		### bond types
 		for i in range(p.nlevel_U):
-			f.write(f"{int(i+3):<{len_nlevel}} {U_hyb_levels[i]:.2f}\n")
+			f.write(f"{int(i+3):<{len_btype}} {U_hyb_levels[i]:.2f}\n")
 
 		### temperature precision
 		precision = 2
@@ -946,7 +936,7 @@ def initPositions(strands, p):
 					print(f"Placed staple {nstrand_locked} after {nfail_strand} failures.")
 
 				### updates
-				nbead_locked += strands.count(strands[obi])
+				nbead_locked += sum(strands==strands[obi])
 				nstrand_locked += 1
 				nfail_strand = 0
 
@@ -1024,7 +1014,7 @@ def randomStapPositions(r, strands, is_reserved_strand, p):
 					print(f"Placed staple {nstrand_locked} after {nfail_strand} failures.")
 
 				### updates
-				nbead_locked += strands.count(strands[obi])
+				nbead_locked += sum(strands==strands[obi])
 				nstrand_locked += 1
 				nfail_strand = 0
 
@@ -1053,24 +1043,27 @@ def getSequences(complements, is_half_bead, p):
 	seqs = [None]*p.nbead
 
 	### get scaffold sequence length
-	t = sum(is_half_bead)
-	nnt_scaf = int(p.nnt_bead * len(is_half_bead) - (p.nnt_bead / 2) * t)
+	nnt_scaf = int(p.nnt_bead*sum(is_half_bead==0) + (p.nnt_bead//2)*sum(is_half_bead>0))
+
+	### check sequence source
+	if useM13 and nnt_scaf > 7249:
+		print("Warning: scaffold longer than m13 sequence, using random sequence instead.")
+		useM13 = False
 
 	### selecting scaffold from viral sequence
 	if useM13:
 		with open(m13file) as f:
 			m13seq = f.readlines()[0]
-		start = p.rng_seq.integers(len(m13seq)-nnt_scaf+1)
-		ni = 0
+		ni = p.rng_seq.integers(len(m13seq)-nnt_scaf+1)
 		for bi in range(p.n_scaf):
-			nnt = p.nnt_bead/2 if is_half_bead[bi] else p.nnt_bead
-			seqs[bi] = m13seq[start+ni:start+ni+nnt]
+			nnt = p.nnt_bead//2 if is_half_bead[bi] else p.nnt_bead
+			seqs[bi] = m13seq[ni:ni+nnt]
 			ni += nnt
 
 	### selecting each scaffold base randomly
 	else:
 		for bi in range(p.n_scaf):
-			nnt = p.nnt_bead/2 if is_half_bead[bi] else p.nnt_bead
+			nnt = p.nnt_bead//2 if is_half_bead[bi] else p.nnt_bead
 			seqs[bi] = ''.join(p.rng_seq.choice(bases, nnt))
 
 	### staples
@@ -1078,26 +1071,42 @@ def getSequences(complements, is_half_bead, p):
 
 		### 0 complements
 		if len(complements[bi]) == 0:
-			nnt = p.nnt_bead/2 if is_half_bead[bi] else p.nnt_bead
+			nnt = p.nnt_bead//2 if is_half_bead[bi] else p.nnt_bead
 			seqs[bi] = ''.join(p.rng_seq.choice(bases, nnt))
 
 		### 1 complement
 		elif len(complements[bi]) == 1:
 			bi_comp = complements[bi][0]
+
+			### both half or both whole
 			if is_half_bead[bi] == is_half_bead[bi_comp]:
 				seqs[bi] = getComplement(seqs[bi_comp])
-			elif is_half_bead[bi]:
+
+			### staple half
+			elif is_half_bead[bi] == 1:
+				seqs[bi] = getComplement(seqs[bi_comp][4:])
+			elif is_half_bead[bi] == 2:
 				seqs[bi] = getComplement(seqs[bi_comp][:4])
+
+			### scaffold half
 			else:
+				seq_rand = ''.join(p.rng_seq.choice(bases, p.nnt_bead//2))
 				seq_comp = getComplement(seqs[bi_comp])
-				seq_rand = ''.join(p.rng_seq.choice(bases, p.nnt_bead/2))
-				seqs[bi] = seq_comp + seq_rand
+				if is_half_bead[comp] == 1:
+					seqs[bi] = seq_rand + seq_comp
+				else:
+					seqs[bi] = seq_comp + seq_rand
 
 		### 2 complements
 		else:
-			seq_1 = getComplement(seqs[complements[bi][0]])
-			seq_2 = getComplement(seqs[complements[bi][2]])
-			seqs[bi] = seq_1 + seq_2
+			comp1 = complements[bi][0]
+			comp2 = complements[bi][1]
+			seq1 = getComplement(seqs[comp1])
+			seq2 = getComplement(seqs[comp2])
+			if is_half_bead[comp1] == 1:
+				seqs[bi] = seq2 + seq1
+			else:
+				seqs[bi] = seq1 + seq2
 
 	### result
 	return seqs
@@ -1243,210 +1252,282 @@ def buildDNAfoldModel(cadFile, p):
 	nnt_bead_half = 4
 
 	### parse the caDNAno file
-	scaffold, staples, fiveP_end_scaf, fiveP_ends_stap, nnt_scaf, nnt_stap = parseCaDNAno(cadFile)
+	scaffold, staples, fiveP_end_scaf, fiveP_ends_stap, loops, nnt_scaf, nnt_stap = parseCaDNAno(cadFile)
 
 	### initial calculations
 	print("Building DNAfold model...")
 
 	### initialze interaction and geometry arrays
 	strands = []
-	backbone_neighbors = []
 	complements = []
 	vstrands = []
 	is_half_bead = []
 	is_crossover = []
 
 	### initialize bead index
-	bi_current = 0
+	bi_curr = 0
+	n_loop_curr = 0
 
 	### kick off nucleotide and bead indexing with 5' scaffold end
-	ni_scaffoldArr = find(fiveP_end_scaf[0], fiveP_end_scaf[1], scaffold)
-	scaffold[ni_scaffoldArr].append(bi_current)
-	vstrand = scaffold[ni_scaffoldArr][0]
+	ni = find(fiveP_end_scaf[0], fiveP_end_scaf[1], scaffold)
+	scaffold[ni].append(bi_curr)
+	vstrand = scaffold[ni][0]
 	vstrand_prev = vstrand
-	bi_prev = bi_current
+	bi_prev = bi_curr
 
 	### create bead
 	strands.append(0)
-	backbone_neighbors.append([-1,-1])
 	complements.append([])
 	vstrands.append(vstrand)
-	is_half_bead.append(False)
+	is_half_bead.append(0)
 	is_crossover.append(False)
 
 	### error message
-	dir_3p = getDir3pScaf(scaffold[ni_scaffoldArr][0])
-	if not isFeatureLegal(ni_scaffoldArr, -dir_3p, nnt_bead_half):
+	dir_3p = getDir3pScaf(scaffold[ni][0])
+	if not isFeatureLegal(ni, -dir_3p, nnt_bead_half):
 		print(f"Error: Scaffold 5' end not located at multiple-of-4 position (vstrand {vstrand}).\n")
 		sys.exit()
 
 	### identify half bead
-	if not isFeatureLegal(ni_scaffoldArr, -dir_3p, nnt_bead):
-		is_half_bead[-1] = True
+	if not isFeatureLegal(ni, -dir_3p, nnt_bead):
+		is_half_bead[-1] = 2
 
 	### track along scaffold until 3' end eached
-	while scaffold[ni_scaffoldArr][4] != -1:
-		ni_scaffoldArr = find(scaffold[ni_scaffoldArr][4], scaffold[ni_scaffoldArr][5], scaffold)
-		vstrand = scaffold[ni_scaffoldArr][0]
+	while scaffold[ni][4] != -1:
+		ni = find(scaffold[ni][4], scaffold[ni][5], scaffold)
+		vstrand = scaffold[ni][0]
+
+		### check for loop
+		nnt_loop = loops[ni][2]
+		if nnt_loop > 0:
+
+			### coarsen loop
+			nnt_loop = loops[ni][2]
+			n_whole = nnt_loop//p.nnt_bead
+			n_half = 0 if nnt_loop%p.nnt_bead == 0 else 1
+			n_loop = n_whole + n_half
+			n_loop_curr += n_loop
+
+			### loop beads
+			for bi_loop in range(n_loop):
+				bi_add = bi_curr + bi_loop + 1
+				loops[ni].append(bi_add)
+
+				### create bead
+				strands.append(0)
+				complements.append([])
+				vstrands.append(vstrand)
+				is_half_bead.append(0)
+				is_crossover.append(False)
+
+				### identify half bead
+				if bi_loop == n_whole:
+					is_half_bead[bi_add] = 1
 
 		### check for new bead
-		dir_3p = getDir3pScaf(scaffold[ni_scaffoldArr][0])
-		if isFeatureLegal(ni_scaffoldArr, -dir_3p, nnt_bead):
-			bi_current += 1
+		dir_3p = getDir3pScaf(scaffold[ni][0])
+		if isFeatureLegal(ni, -dir_3p, nnt_bead):
+			bi_curr += 1 + n_loop_curr
+			n_loop_curr = 0
 		elif vstrand != vstrand_prev:
-			if isFeatureLegal(ni_scaffoldArr, -dir_3p, nnt_bead_half):
-				bi_current += 1
+			if isFeatureLegal(ni, -dir_3p, nnt_bead_half):
+				bi_curr += 1 + n_loop_curr
+				n_loop_curr = 0
 			else:
 				print("Error: Illegal scaffold crossover.")
 				sys.exit()
 
 		### update scaffold array with bead index for current nucleotide
-		scaffold[ni_scaffoldArr].append(bi_current)
+		scaffold[ni].append(bi_curr)
 
 		### look for new bead
-		if bi_current > bi_prev:
+		if bi_curr > bi_prev:
 
 			### create bead
 			strands.append(0)
-			backbone_neighbors.append([-1,-1])
 			complements.append([])
 			vstrands.append(vstrand)
-			is_half_bead.append(False)
+			is_half_bead.append(0)
 			is_crossover.append(False)
 
-			### add backbone bonds
-			backbone_neighbors[bi_current][0] = bi_current-1
-			backbone_neighbors[bi_current-1][1] = bi_current
-
 			### identify half beads
-			if not isFeatureLegal(ni_scaffoldArr, -dir_3p, nnt_bead):
-				is_half_bead[-1] = True
-				is_half_bead[-2] = True
+			if not isFeatureLegal(ni, -dir_3p, nnt_bead):
+				is_half_bead[-1] = 2
+				is_half_bead[-2] = 1
 
 		### udpate trackers
-		bi_prev = bi_current
+		bi_prev = bi_curr
 		vstrand_prev = vstrand
 
 	### error message
-	dir_3p = getDir3pScaf(scaffold[ni_scaffoldArr][0])
-	if not isFeatureLegal(ni_scaffoldArr, dir_3p, nnt_bead_half):
+	dir_3p = getDir3pScaf(scaffold[ni][0])
+	if not isFeatureLegal(ni, dir_3p, nnt_bead_half):
 		print(f"Error: Scaffold 3' end not located at multiple-of-4 position (vstrand {vstrand}).\n")
 		sys.exit()
 
 	### identify half bead
-	if not isFeatureLegal(ni_scaffoldArr, dir_3p, nnt_bead):
-		is_half_bead[-1] = True
+	if not isFeatureLegal(ni, dir_3p, nnt_bead):
+		is_half_bead[-1] = 1
 
 	### count scaffold beads
-	p.n_scaf = bi_current+1
+	bi_curr += n_loop_curr
+	p.n_scaf = bi_curr+1
 
 	### loop over staples
 	nstap = len(fiveP_ends_stap)
 	for sti in range(nstap):
 
 		### initialize bead index
-		bi_current += 1
+		bi_curr += 1
 
 		### pick up nucleotide and bead indexing with 5' staple end
-		ni_staplesArr = find(fiveP_ends_stap[sti][0],fiveP_ends_stap[sti][1], staples)
-		staples[ni_staplesArr].append(bi_current)
-		vstrand = staples[ni_staplesArr][0]
+		ni = find(fiveP_ends_stap[sti][0],fiveP_ends_stap[sti][1], staples)
+		staples[ni].append(bi_curr)
+		vstrand = staples[ni][0]
 		vstrand_prev = vstrand
-		bi_prev = bi_current
+		bi_prev = bi_curr
 
 		### create bead
 		strands.append(sti+1)
-		backbone_neighbors.append([-1,-1])
 		complements.append([])
 		vstrands.append(vstrand)
-		is_half_bead.append(False)
+		is_half_bead.append(0)
 		is_crossover.append(False)
 
 		### error message
-		dir_3p = getDir3pStap(staples[ni_staplesArr][0])
-		if not isFeatureLegal(ni_staplesArr, -dir_3p, nnt_bead_half):
+		dir_3p = getDir3pStap(staples[ni][0])
+		if not isFeatureLegal(ni, -dir_3p, nnt_bead_half):
 			print(f"Error: Staple 5' end not located at multiple-of-4 position (vstrand {vstrand}).\n")
 			sys.exit()
 
 		### identify half bead
-		if not isFeatureLegal(ni_staplesArr, -dir_3p, nnt_bead):
-			is_half_bead[-1] = True
+		if not isFeatureLegal(ni, -dir_3p, nnt_bead):
+			is_half_bead[-1] = 2
 
 		### identify paired beads
-		if scaffold[ni_staplesArr][2] != -1 or scaffold[ni_staplesArr][4] != -1:
-			complements[scaffold[ni_staplesArr][6]].append(bi_current)
-			complements[bi_current].append(scaffold[ni_staplesArr][6])
+		if scaffold[ni][2] != -1 or scaffold[ni][4] != -1:
+			complements[bi_curr].append(scaffold[ni][6])
 
 		### track along staple until 3' end eached
-		while staples[ni_staplesArr][4] != -1:
-			ni_staplesArr = find(staples[ni_staplesArr][4], staples[ni_staplesArr][5], staples)
-			vstrand = staples[ni_staplesArr][0]
+		while staples[ni][4] != -1:
+			ni = find(staples[ni][4], staples[ni][5], staples)
+			vstrand = staples[ni][0]
+			newBead = False
+
+			### check for loop
+			nnt_loop = loops[ni][2]
+			if nnt_loop > 0:
+
+				### coarsen loop
+				nnt_loop = loops[ni][2]
+				n_whole = nnt_loop//p.nnt_bead
+				n_half = 0 if nnt_loop%p.nnt_bead == 0 else 1
+				n_loop = n_whole + n_half
+				n_loop_curr += n_loop
+
+				### store current bead
+				complements_store = complements.pop()
+				is_half_bead_store = is_half_bead.pop()
+				is_crossover_store = is_crossover.pop()
+
+				### loop beads
+				for bi_loop in range(n_loop):
+					bi_add = bi_curr + bi_loop
+
+					### create bead
+					strands.append(vstrand)
+					complements.append([])
+					vstrands.append(vstrand)
+					is_half_bead.append(0)
+					is_crossover.append(False)
+
+					### identify half bead
+					if n_half and bi_loop == 0:
+						is_half_bead[bi_add] = 1
+
+					### identify complement
+					if scaffold[ni][2] != -1 and scaffold[ni][4] != -1:
+						complements[bi_add].append(loops[ni][2+n_loop-bi_add])
+
+				### add back current bead
+				complements.append(complements_store)
+				is_half_bead.append(is_half_bead_store)
+				is_crossover.append(is_crossover_store)
+				bi_curr = bi_add+1
 
 			### check for new bead
-			dir_3p = getDir3pStap(staples[ni_staplesArr][0])
-			if isFeatureLegal(ni_staplesArr, -dir_3p, nnt_bead):
-				bi_current += 1
+			dir_3p = getDir3pStap(staples[ni][0])
+			if isFeatureLegal(ni, -dir_3p, nnt_bead):
+				bi_curr += 1
+				newBead = True
 			elif vstrand != vstrand_prev:
-				if isFeatureLegal(ni_staplesArr, -dir_3p, nnt_bead_half):
-					bi_current += 1
+				if isFeatureLegal(ni, -dir_3p, nnt_bead_half):
+					bi_curr += 1
+					newBead = True
 				else:
 					print("Error: Illegal staple crossover.")
 					sys.exit()
 
-			### update staples array with bead index for current nucleotide
-			staples[ni_staplesArr].append(bi_current)
-
 			### look for new bead
-			if bi_current > bi_prev:
+			if newBead:
 
 				### create bead
 				strands.append(sti+1)
-				backbone_neighbors.append([-1,-1])
 				complements.append([])
 				vstrands.append(vstrand)
-				is_half_bead.append(False)
+				is_half_bead.append(0)
 				is_crossover.append(False)
 
-				### add backbone bonds
-				backbone_neighbors[bi_current][0] = bi_current-1
-				backbone_neighbors[bi_current-1][1] = bi_current
-				vstrands.append(vstrand)
-
 				### identify half beads
-				if not isFeatureLegal(ni_staplesArr, -dir_3p, nnt_bead):
-					is_half_bead[-1] = True
-					is_half_bead[-2] = True
+				if not isFeatureLegal(ni, -dir_3p, nnt_bead):
+					is_half_bead[-1] = 2
+					is_half_bead[-2] = 1
 
 				### identify paired beads
-				if scaffold[ni_staplesArr][2] != -1 or scaffold[ni_staplesArr][4] != -1:
-					complements[scaffold[ni_staplesArr][6]].append(bi_current)
-					complements[bi_current].append(scaffold[ni_staplesArr][6])
+				if scaffold[ni][2] != -1 or scaffold[ni][4] != -1:
+					complements[bi_curr].append(scaffold[ni][6])
 
 			### identify additional paired beads
-			if scaffold[ni_staplesArr][2] != -1 or scaffold[ni_staplesArr][4] != -1:
-				if scaffold[ni_staplesArr][6] not in complements[bi_current]:
-					complements[scaffold[ni_staplesArr][6]].append(bi_current)
-					complements[bi_current].append(scaffold[ni_staplesArr][6])
+			if scaffold[ni][2] != -1 or scaffold[ni][4] != -1:
+				if scaffold[ni][6] not in complements[bi_curr]:
+					complements[bi_curr].append(scaffold[ni][6])
 
 			### update trackers
-			bi_prev = bi_current
+			bi_prev = bi_curr
 			vstrand_prev = vstrand
 
 		### error message
-		dir_3p = getDir3pStap(staples[ni_staplesArr][0])
-		if not isFeatureLegal(ni_staplesArr, dir_3p, nnt_bead_half):
+		dir_3p = getDir3pStap(staples[ni][0])
+		if not isFeatureLegal(ni, dir_3p, nnt_bead_half):
 			print(f"Error: Staple 3' end not located at multiple-of-4 position (vstrand {vstrand}).\n")
 			sys.exit()
 
 		### identify half bead
-		if not isFeatureLegal(ni_staplesArr, dir_3p, nnt_bead):
-			is_half_bead[-1] = True
+		if not isFeatureLegal(ni, dir_3p, nnt_bead):
+			is_half_bead[-1] = 1
 
 	### count beads
-	p.n_ori = bi_current+1
+	p.n_ori = bi_curr+1
 	p.n_stap = p.n_ori - p.n_scaf
 	p.nbead = p.n_scaf + p.n_stap*p.ncopy_stap
 	print("Using " + str(p.n_scaf) + " scaffold beads and " + str(p.n_stap) + " staple beads.")
+
+	### backbone bonds
+	backbone_neighbors = -np.ones((p.nbead,2),dtype=int)
+	for bi in range(1,p.nbead):
+		if strands[bi] == strands[bi-1]:
+			backbone_neighbors[bi][0] = bi-1
+			backbone_neighbors[bi-1][1] = bi
+
+	### circular scaffold backbone bond
+	if p.circularScaf:
+		backbone_neighbors[0][0] = p.n_scaf-1
+		backbone_neighbors[p.n_scaf-1][1] = 0
+
+	### add complements to scaffold beads
+	for bi in range(p.n_scaf,p.nbead):
+		for comp in complements[bi]:
+			complements[comp].append(bi)
 
 	### identify crossovers
 	for bi in range(1, p.n_scaf):
@@ -1460,13 +1541,19 @@ def buildDNAfoldModel(cadFile, p):
 		is_crossover[0] = True
 		is_crossover[p.n_scaf-1] = True
 
-	### adjustments for circular scaffold
-	if p.circularScaf:
-		backbone_neighbors[0][0] = p.n_scaf-1
-		backbone_neighbors[p.n_scaf-1][1] = 0
-
 	### strand count
 	p.nstrand = max(strands)+1
+
+	### numpify 1D arrays
+	strands = np.array(strands,dtype=int)
+	is_half_bead = np.array(is_half_bead,dtype=int)
+	is_crossover = np.array(is_crossover,dtype=int)
+
+	print(strands)
+	print(backbone_neighbors)
+	print(complements)
+	print(is_half_bead)
+	print(is_crossover)
 
 	### return results
 	return strands, backbone_neighbors, complements, is_half_bead, is_crossover, p
@@ -1485,6 +1572,7 @@ def parseCaDNAno(cadFile):
 	### initialize
 	scaffold = []
 	staples = []
+	loops = []
 	fiveP_end_scaf = None
 	fiveP_ends_stap = []
 
@@ -1532,6 +1620,13 @@ def parseCaDNAno(cadFile):
 					### identify 5' end
 					if nt[2] == -1 and nt[4] != -1:
 						fiveP_ends_stap.append(nt)
+
+			### read loops
+			elif el2_key == "loop":
+
+				### loop over nucleotides
+				for ni_vstrand, loop in enumerate(el2):
+					loops.append([vi, ni_vstrand, loop])
 			
 	### tally up the nucleotides
 	nnt_scaf = sum(1 for s in scaffold if s[2] != -1 or s[4] != -1)
@@ -1544,7 +1639,7 @@ def parseCaDNAno(cadFile):
 	
 	### result
 	print(f"Found {nnt_scaf} scaffold nucleotides and {nnt_stap} staple nucleotides.")
-	return scaffold, staples, fiveP_end_scaf, fiveP_ends_stap, nnt_scaf, nnt_stap
+	return scaffold, staples, fiveP_end_scaf, fiveP_ends_stap, loops, nnt_scaf, nnt_stap
 
 
 ### search for entry in strand/index list that matches given strand/index

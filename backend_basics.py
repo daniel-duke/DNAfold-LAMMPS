@@ -30,18 +30,17 @@ def main():
 	parser.add_argument('--simFold',		type=str,	default=None,	help='name of simulation folder, used if no copies file, defaults to current folder')
 	parser.add_argument('--geoFileName',	type=str,	default=None,	help='name of geometry file (default to geometry.in)')
 	parser.add_argument('--datFileName',	type=str,	default=None,	help='name of trajectory file (default to trajectory.dat)')
-	parser.add_argument('--hybFileName',	type=str,	default=None,	help='name of trajectory file (default to trajectory.dat)')
+	parser.add_argument('--bondsFileName',	type=str,	default=None,	help='name of bond dump file (default to dump_bonds.dat)')
+	parser.add_argument('--hybFileName',	type=str,	default=None,	help='name of trajectory file (default to hyb_params.txt)')
 	parser.add_argument('--nstep_skip',		type=float,	default=0,		help='number of recorded initial steps to skip')
 	parser.add_argument('--coarse_time',	type=int,	default=1,		help='coarse factor for time steps')
 	parser.add_argument('--nstep_max',		type=float,	default=0,		help='max number of recorded steps to use, excluding initial frame (0 for all)')
-	parser.add_argument('--misFile',		type=str,	default=None,	help='name of misbinding file, which contains cutoffs and energies')
 	parser.add_argument('--scaf_shift',		type=int,	default=0,		help='if linear scaffold, bead shift for cut location (only stored, not used for calculation)')
 
 	### analysis parameters
 	center = 1						# what to place at center (1 for scaffold)
 	unwrap = True					# whether to unwrap by strands at boundary
 	bicolor = True					# whether to use only 2 colors (scaf and stap)
-	r12_cut_hyb = 2.0				# hybridization potential cutoff radius
 
 	### set arguments
 	args = parser.parse_args()
@@ -49,22 +48,28 @@ def main():
 	simFold = args.simFold
 	geoFileName = args.geoFileName
 	datFileName = args.datFileName
+	bondsFileName = args.bondsFileName
 	hybFileName = args.hybFileName
 	nstep_skip = int(args.nstep_skip)
 	coarse_time = args.coarse_time
 	nstep_max = int(args.nstep_max)
-	misFile = args.misFile
 	scaf_shift = args.scaf_shift
 
 	### interpret input
 	if nstep_max == 0:
 		nstep_max = 'all'
+	else:
+		nstep_max += 1
+
+	### set file names
 	if geoFileName is None:
 		geoFileName = "geometry.in"
 	if datFileName is None:
 		datFileName = "trajectory.dat"
+	if bondsFileName is None:
+		bondsFileName = "dump_bonds.dat"
 	if hybFileName is None:
-		hybFileName = "hyb_params.dat"
+		hybFileName = "hyb_params.txt"
 
 
 ################################################################################
@@ -75,7 +80,11 @@ def main():
 
 	### read geometry
 	geoFile = simFolds[0] + geoFileName
-	strands, bonds_backbone, n_scaf, nbead, circularScaf = processGeo(geoFile)
+	strands, sizes, bonds_backbone, n_scaf, nbead, circularScaf = processGeo(geoFile)
+
+	### read hybridization parameters
+	hybFile = simFolds[0] + hybFileName
+	complements, btypes_hyb = readHybParams(hybFile, nbead)
 
 	### scaffold cut warning
 	if circularScaf and scaf_shift != 0:
@@ -87,12 +96,12 @@ def main():
 	### write conectivity vars
 	ars.createSafeFold("analysis")
 	outConnFile = "analysis/connectivity_vars.pkl"
-	writeConn(outConnFile, strands, bonds_backbone, n_scaf, nbead, circularScaf, scaf_shift)
+	writeConn(outConnFile, strands, sizes, bonds_backbone, complements, n_scaf, nbead, circularScaf, scaf_shift)
 
 	### assemble data params
 	params = []
 	for i in range(nsim):
-		params.append((simFolds[i], datFileName, misFile, strands, bonds_backbone, n_scaf, nstep_skip, nstep_max, coarse_time, center, unwrap, bicolor, r12_cut_hyb))
+		params.append((simFolds[i], datFileName, bondsFileName, strands, sizes, bonds_backbone, complements, btypes_hyb, n_scaf, nstep_skip, nstep_max, coarse_time, center, unwrap, bicolor))
 
 	### run in parallel if multiple simulations
 	if nsim == 1:
@@ -104,7 +113,7 @@ def main():
 
 
 ### body of main function
-def submain(simFold, datFileName, misFile, strands, bonds_backbone, n_scaf, nstep_skip, nstep_max, coarse_time, center, unwrap, bicolor, r12_cut_hyb):
+def submain(simFold, datFileName, bondsFileName, strands, sizes, bonds_backbone, complements, btypes_hyb, n_scaf, nstep_skip, nstep_max, coarse_time, center, unwrap, bicolor):
 
 	### output files
 	outFold = simFold + "analysis/"
@@ -117,7 +126,6 @@ def submain(simFold, datFileName, misFile, strands, bonds_backbone, n_scaf, nste
 
 	### read trajectory
 	datFile = simFold + datFileName
-	if ars.isinteger(nstep_max): nstep_max += 1
 	points, _, dbox, used_every  = ars.readAtomDump(datFile, nstep_skip, coarse_time, nstep_max=nstep_max, getUsedEvery=True)
 
 	### manipulate trajectory
@@ -128,8 +136,12 @@ def submain(simFold, datFileName, misFile, strands, bonds_backbone, n_scaf, nste
 	ars.writeGeo(outGeoVisFile, dbox, points_centered[0], strands, colors, bonds_backbone)
 	writeAtomDump(outDatFile, dbox, points_centered, strands, used_every)
 
+	### read bonds dump
+	bondsFile = simFold + bondsFileName
+	bonds = ars.readDump(bondsFile, nstep_skip, coarse_time, nstep_max=nstep_max, isInt=True)
+
 	### hybridization analysis
-	hyb_status = calcHybStatus(points, dbox, n_scaf, misFile, complements, compFactors, r12_cut_hyb)
+	hyb_status = calcHybStatus(bonds, dbox, n_scaf, sizes, complements, btypes_hyb)
 	writeHybStatus(outHybFile, hyb_status, used_every)
 
 
@@ -140,27 +152,92 @@ def submain(simFold, datFileName, misFile, strands, bonds_backbone, n_scaf, nste
 def processGeo(geoFile):
 
 	### read file
-	_, molecules, types, _, bonds, _, extras = ars.readGeo(geoFile, extraLabel="Extras")
+	_, molecules, types, bonds, _, extras = ars.readGeo(geoFile, extraLabel="Extras")
 
 	### bead numbers and trimming
 	n_scaf = sum(types==1)
-	nbead = len(types)-1
-	strands = molecules[:nbead]
+	nbead = len(types)
+	strands = np.asarray(molecules[:nbead],dtype=int)
+	sizes = np.asarray(extras[:,0],dtype=int)
 
 	### get backbone bonds
-	bonds_backbone = bonds[bonds[i,0] == 1 or bonds[i,0] == 2]
+	bonds_backbone = bonds[(bonds[:,0] == 1) | (bonds[:,0] == 2)]
+	bonds_backbone = np.asarray(bonds_backbone,dtype=int)
 
 	### determine if scaffold is circular
 	circularScaf = True if np.sum(bonds_backbone[:,1]<=n_scaf)==n_scaf else False
 
 	### return results
-	return strands, bonds_backbone, n_scaf, nbead, circularScaf
+	return strands, sizes, bonds_backbone, n_scaf, nbead, circularScaf
+
+
+### read complements from hybridization parameters file
+def readHybParams(hybFile, nbead):
+	complements = [[] for _ in range(nbead)]
+	btypes_hyb = []
+	inTypeseSction = False
+	inPairsSection = False
+
+	### read file
+	with open(hybFile, 'r') as f:
+		for line in f:
+			line = line.strip()
+
+			### skip empty or comment lines
+			if not line or line.startswith("#"):
+				continue
+
+			### identiry types sections
+			if line.upper() == "TYPES":
+				inTypesSection = True
+				inPairsSection = False
+				continue
+
+			### identify pairs section
+			if line.upper() == "PAIRS":
+				inPairsSection = True
+				inTypesSection = False
+				continue
+
+			### parse types line
+			if inTypesSection:
+				values = line.split()
+				if len(values) < 2:
+					continue
+
+				### extract values
+				btype = int(values[0])
+				energy = float(values[1])
+				btypes_hyb.append([btype,energy])
+
+			### parse pairs line
+			if inPairsSection:
+				values = line.split()
+				if len(values) < 3:
+					continue
+
+				### extract values
+				i = int(values[0])
+				j = int(values[1])
+				comp = int(values[2])
+
+				### record pair
+				if comp != 0:
+					complements[i-1].append(j)
+					complements[j-1].append(i)
+
+	### numpify bond types array
+	btypes_hyb = np.array(btypes_hyb)
+
+	### result
+	return complements, btypes_hyb
 
 
 ### write connectivity vars pickle file
-def writeConn(outConnFile, strands, bonds_backbone, complements, n_scaf, nbead, circularScaf, scaf_shift):
+def writeConn(outConnFile, strands, sizes, bonds_backbone, complements, n_scaf, nbead, circularScaf, scaf_shift):
 	params = {}
 	params['strands'] = strands
+	params['sizes'] = sizes
 	params['bonds_backbone'] = bonds_backbone
 	params['complements'] = complements
 	params['n_scaf'] = n_scaf
@@ -183,9 +260,9 @@ def writeAtomDump(outDatFile, dbox, points, col2s, dump_every):
 			f.write(f"ITEM: TIMESTEP\n{i*dump_every}\n")
 			f.write(f"ITEM: NUMBER OF ATOMS\n{npoint}\n")
 			f.write(f"ITEM: BOX BOUNDS pp pp pp\n")
-			f.write(f"-{dbox/2:0{len_dbox+3}.2f} {dbox/2:0{len_dbox+3}.2f} xlo xhi\n")
-			f.write(f"-{dbox/2:0{len_dbox+3}.2f} {dbox/2:0{len_dbox+3}.2f} ylo yhi\n")
-			f.write(f"-{dbox/2:0{len_dbox+3}.2f} {dbox/2:0{len_dbox+3}.2f} zlo zhi\n")
+			f.write(f"-{dbox/2:{len_dbox+3}.2f} {dbox/2:{len_dbox+3}.2f} xlo xhi\n")
+			f.write(f"-{dbox/2:{len_dbox+3}.2f} {dbox/2:{len_dbox+3}.2f} ylo yhi\n")
+			f.write(f"-{dbox/2:{len_dbox+3}.2f} {dbox/2:{len_dbox+3}.2f} zlo zhi\n")
 			f.write("ITEM: ATOMS id mol xs ys zs\n")
 			for j in range(npoint):
 				f.write(f"{j+1:<{len_npoint}} " + \
@@ -203,71 +280,40 @@ def writeHybStatus(outHybFile, hyb_status, dump_every):
 		for i in range(nstep):
 			f.write(f"TIMESTEP {i*dump_every}\n")
 			for j in range(nbead):
-				f.write(f"{j+1} {hyb_status[i,j]}\n")
+				f.write(f"{j+1} {int(hyb_status[i,j,0])} {int(hyb_status[i,j,1])} {hyb_status[i,j,2]:0.2f}\n")
 
 
 ################################################################################
 ### Calculation Managers
 
-### use charges to get complimentary beads (for all beads)
-def getComplements(comp_tags, n_scaf, nbead):
-	complements = [[] for i in range(nbead)]
-	for i in range(n_scaf):
-		for j in range(n_scaf,nbead):
-			if all(comp_tags[i] == comp_tags[j]):
-				complements[i].append(j+1)
-	for i in range(n_scaf,nbead):
-		for j in range(n_scaf):
-			if all(comp_tags[i] == comp_tags[j]):
-				complements[i].append(j+1)
-	return complements
-
-
 ### analyze trajectory to get hybridiazation status of each bead at every time step
-def calcHybStatus(points, dbox, n_scaf, misFile, complements, compFactors, r12_cut_hyb):
-	nstep = points.shape[0]
-	nbead = points.shape[1]
-	hyb_status = np.zeros((nstep,nbead))
+def calcHybStatus(bonds, dbox, n_scaf, sizes, complements, btypes_hyb):
+	nstep = len(bonds)
+	nbead = len(sizes)
 
-	### no misbinding
-	if misFile is None:
-		# 1 for hybridized
-		# 0 for unhybridized
-		# -1 for no complement
+	### initialize: complement hyb, total hyb, energy
+	hyb_status = np.zeros((nstep,nbead,3))
 
-		for i in range(nstep):
-			for j in range(nbead):
-				if len(complements[j]) == 0:
-					hyb_status[i,j] = -1
-				elif not all(points[i,j,:]==[0,0,0]):
-					for k in range(len(complements[j])):
-						c = complements[j][k]-1
-						if not all(points[i,c,:]==[0,0,0]):
-							sep = np.linalg.norm( ars.applyPBC( points[i,j,:]-points[i,c,:], dbox ) )
-							if sep < r12_cut_hyb:
-								hyb_status[i,j] = 1
-
-	### misbinding
-	else:
-		# 1 for hybridized, decimal for level (1.00 for bind, 1.01 for strongest misbond, etc...)
-		# 0 for unhybridized
-
-		mis_d2_cuts = utils.readMis(misFile)[0]
-		nmisBond = len(mis_d2_cuts)
-		for i in range(nstep):
-			for j in range(n_scaf):
-				for k in range(n_scaf,nbead):
-					if not all(points[i,k,:]==[0,0,0]):
-						sep = np.linalg.norm( ars.applyPBC( points[i,j,:]-points[i,k,:], dbox ) )
-						if sep < r12_cut_hyb:
-							d2 = sum((compFactors[j]-compFactors[k])**2)
-							if d2 == 0:
-								hyb_status[i,j] = 1
-								hyb_status[i,k] = 1
-							elif d2 < mis_d2_cuts[-1]:
-								level = np.searchsorted(mis_d2_cuts, d2)
-								hyb_status[i,j] = 1 + (level+1)/100
-								hyb_status[i,k] = 1 + (level+1)/100
+	### calculation loop
+	for i in range(nstep):
+		nbond = len(bonds[i])
+		for j in range(nbond):
+			btype = bonds[i][j,1]
+			if btype in btypes_hyb[:,0]:
+				atom1 = bonds[i][j,2]
+				atom2 = bonds[i][j,3]
+				for bi in range(len(btypes_hyb)):
+					if btype == btypes_hyb[bi,0]:
+						energy = btypes_hyb[bi,1]
+				min_size = min([sizes[atom1-1],sizes[atom2-1]])
+				if atom1 in complements[atom2-1]:
+					hyb_status[i,atom1-1,0] += min_size
+					hyb_status[i,atom2-1,0] += min_size
+				else:
+					hyb_status[i,atom1-1,1] += min_size
+					hyb_status[i,atom2-1,1] += min_size
+				hyb_status[i,atom1-1,2] += energy
+				hyb_status[i,atom2-1,2] += energy
 
 	### result
 	return hyb_status

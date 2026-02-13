@@ -29,7 +29,7 @@ def main():
 	parser = argparse.ArgumentParser()
 	parser.add_argument('--copiesFile',		type=str,	default=None,	help='name of copies file (first column - simulation folder names)')	
 	parser.add_argument('--simFold',		type=str,	default=None,	help='name of simulation folder, used if no copies file, defaults to current folder')
-	parser.add_argument('--doUnification',	type=int,	default=False,	help='whether to unwrap the scaffold and place hybridized staples ')
+	parser.add_argument('--doUnification',	type=int,	default=False,	help='whether to unwrap the scaffold and place hybridized staples on their bound scaffold')
 	parser.add_argument('--doAlignment',	type=int,	default=False,	help='whether to align the principal axes of the scaffold with the simulation box when sufficiently folded')
 	parser.add_argument('--align_type',		type=str,	default='rmsd',	help='if aligning, what method to use (rmsd, pcs)')
 	parser.add_argument('--align_cut',		type=float,	default=0.8,	help='if aligning, fraction of native scaffold hybridizations required to deem the scaffold "sufficiently folded"')
@@ -107,7 +107,7 @@ def main():
 
 	### get pickled data
 	connFile = "analysis/connectivity_vars.pkl"
-	strands, complements, n_scaf, scaf_shift = readConn(connFile)
+	strands, sizes, complements, n_scaf, scaf_shift = readConn(connFile)
 
 	### get ideal positions
 	r_ideal = None
@@ -162,7 +162,7 @@ def main():
 
 			### read data
 			hybFile = simFolds[nsim-i-1] + "analysis/hyb_status.dat"
-			hyb_status = utils.readHybStatus(hybFile, coarse_time=coarse_time)
+			hyb_status = utils.readHybStatus(hybFile, sizes, coarse_time=coarse_time)
 			points, _, dbox, used_every = ars.readAtomDump(datFile, coarse_time=coarse_time, ignorePBC=True, getUsedEvery=True)
 
 			### calculations
@@ -268,11 +268,12 @@ def readConn(connFile):
 	with open(connFile, 'rb') as f:
 		params = pickle.load(f)
 	strands = params['strands']
+	sizes = params['sizes']
 	complements = params['complements']
 	n_scaf = params['n_scaf']
 	circularScaf = params['circularScaf']
 	scaf_shift = 0 if circularScaf else params['scaf_shift']
-	return strands, complements, n_scaf, scaf_shift
+	return strands, sizes, complements, n_scaf, scaf_shift
 
 
 ### write lammps-style atom dump
@@ -287,9 +288,9 @@ def writeAtomDump(outDatFile, dbox, points, col2s, dump_every):
 			f.write(f"ITEM: TIMESTEP\n{i*dump_every}\n")
 			f.write(f"ITEM: NUMBER OF ATOMS\n{npoint}\n")
 			f.write(f"ITEM: BOX BOUNDS pp pp pp\n")
-			f.write(f"-{dbox/2:0{len_dbox+3}.2f} {dbox/2:0{len_dbox+3}.2f} xlo xhi\n")
-			f.write(f"-{dbox/2:0{len_dbox+3}.2f} {dbox/2:0{len_dbox+3}.2f} ylo yhi\n")
-			f.write(f"-{dbox/2:0{len_dbox+3}.2f} {dbox/2:0{len_dbox+3}.2f} zlo zhi\n")
+			f.write(f"-{dbox/2:{len_dbox+3}.2f} {dbox/2:{len_dbox+3}.2f} xlo xhi\n")
+			f.write(f"-{dbox/2:{len_dbox+3}.2f} {dbox/2:{len_dbox+3}.2f} ylo yhi\n")
+			f.write(f"-{dbox/2:{len_dbox+3}.2f} {dbox/2:{len_dbox+3}.2f} zlo zhi\n")
 			f.write("ITEM: ATOMS id mol xs ys zs\n")
 			for j in range(npoint):
 				f.write(f"{j+1:<{len_npoint}} " + \

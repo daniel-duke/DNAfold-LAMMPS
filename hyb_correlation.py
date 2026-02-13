@@ -107,7 +107,7 @@ def main():
 
 		### get pickled data
 		connFile = "analysis/connectivity_vars.pkl"
-		strands, bonds_backbone, complements, n_scaf, nbead, scaf_shift = readConn(connFile)
+		strands, sizes, bonds_backbone, complements, n_scaf, nbead, scaf_shift = readConn(connFile)
 
 		### get minimum number of steps
 		nstep_allSim = np.zeros(nsim,dtype=int)
@@ -125,7 +125,7 @@ def main():
 
 			### calculate hyb times
 			hybFile = simFolds[i] + "analysis/hyb_status.dat"; print()
-			hyb_status = utils.readHybStatus(hybFile, nstep_skip, coarse_time, nstep_max=nstep_use, n_read=n_scaf)
+			hyb_status = utils.readHybStatus(hybFile, sizes, nstep_skip, coarse_time, nstep_max=nstep_use, n_read=n_scaf)
 			first_hyb_times_scaled_allSim[i] = utils.calcFirstHybTimes(hyb_status, n_scaf)
 			n_hyb_frac_allSim[i] = np.sum(hyb_status==1,axis=1)/n_scaf
 
@@ -280,13 +280,14 @@ def readConn(connFile):
 	with open(connFile, 'rb') as f:
 		params = pickle.load(f)
 	strands = params['strands']
+	sizes = params['sizes']
 	bonds_backbone = params['bonds_backbone']
 	complements = params['complements']
 	n_scaf = params['n_scaf']
 	nbead = params['nbead']
 	circularScaf = params['circularScaf']
 	scaf_shift = 0 if circularScaf else params['scaf_shift']
-	return strands, bonds_backbone, complements, n_scaf, nbead, scaf_shift
+	return strands, sizes, bonds_backbone, complements, n_scaf, nbead, scaf_shift
 
 
 ################################################################################

@@ -6,7 +6,6 @@ from scipy.stats import gaussian_kde
 from scipy.stats import norm
 from scipy.stats import lognorm
 from scipy.special import gammaln
-import shutil
 import pickle
 import os
 import sys
@@ -56,7 +55,7 @@ def readAtomDump(datFile, nstep_skip=0, coarse_time=1, bdis='all', coarse_points
 		sys.exit()
 
 	### report step counts
-	print("{:1.2e} steps in simulation".format(nstep_recorded*dump_every))
+	print("{:1.2e} steps in simulation".format((nstep_recorded-1)*dump_every))
 	print("{:1.2e} steps recorded".format(nstep_recorded))
 	print("{:1.2e} steps used".format(nstep_used))
 
@@ -130,6 +129,91 @@ def getNstep(datFile, nstep_skip=0, coarse_time=1):
 	nstep_recorded = int(len(content)/(nbd_total+9))
 	nstep_trimmed = int((nstep_recorded-nstep_skip-1)/coarse_time)+1
 	return nstep_trimmed
+
+
+### read the given columns from a dump file
+def readDump(dumpFile, nstep_skip=0, coarse_time=1, cols='all', nstep_max='all', **kwargs):
+
+	### additional keyword arguments
+	isInt = False if 'isInt' not in kwargs else kwargs['isInt']
+
+	### find dump file
+	print("Parsing LAMMPS-style dump...")
+	ars.checkFileExist(dumpFile, "dump")
+
+	### get metadata
+	with open(dumpFile, 'r') as f:
+		content = iter(f)
+		for line in range(9):
+			next(content)
+		ncol_dump = len(next(content).split())
+
+	### interpret input
+	if cols == 'all':
+		cols = np.arange(ncol_dump,dtype=int)
+	elif ars.isinteger(cols) and cols < ncol_dump:
+		cols = np.asarray([cols])
+	elif ars.isarray(cols) and ars.isinteger(cols[0]) and max(cols) < ncol_dump:
+		cols = np.asarray(cols)
+	else:
+		print("Error: Cannot read dump - columns must be 'all', integer, or 1D integer array.")
+		sys.exit()
+	if isinstance(nstep_max, str) and nstep_max == 'all':
+		nstep_max = 0
+	elif not ars.isinteger(nstep_max):
+		print("Error: Cannot read dump - max number of steps must be 'all' or integer.\n")
+		sys.exit()
+
+	### count columns
+	ncol = len(cols)
+
+	### initialize
+	data = []
+	step_count = 0
+
+	### loop over lines
+	with open(dumpFile, 'r') as f:
+		content = iter(f)
+		for line in content:
+
+			### do nothing with first line and skip next 2 lines
+			for line in range(2): next(content)
+
+			### count entries for this step
+			nentry = int(next(content))
+
+			### skip next 5 lines
+			for line in range(5): next(content)
+
+			### determine if skipping step
+			if step_count < nstep_skip or (step_count-nstep_skip)%coarse_time != 0:
+				for line in range(nentry):
+					next(content)
+
+			### if reading step
+			else:
+
+				### initialize step data
+				dtype = int if isInt else float
+				data_step = np.zeros((nentry,ncol), dtype=dtype)
+
+				### read data
+				for i in range(nentry):
+					line = next(content).split()
+					data_step[i] = [line[c] for c in cols]
+
+				### save step data
+				data.append(data_step)
+
+				### stop collecting data
+				if len(data) == nstep_max:
+					break
+
+			### increase step count
+			step_count = step_count + 1
+
+	### result
+	return data
 
 
 ### read lammps-style geometry
@@ -494,18 +578,18 @@ def writeGeo(geoFile, dbox3, r, molecules='auto', types='auto', bonds=None, angl
 		for i in range(natom):
 			f.write(f"\t{i+1:<{len_natom}}" + \
 					f" {int(molecules[i]):<{len_nmolecule}}" + \
-					f" {int(types[i]):<{len_natomType}}")
+					f" {int(types[i]):<{len_natomType}} ")
 			if includeCharge:
-				f.write(f" {charges[i]:>{len_q}.{q_precision}f}") 
-			f.write(f" {r[i,0]:>{len_x}.{x_precision}f}" + \
-					f" {r[i,1]:>{len_x}.{x_precision}f}" + \
-					f" {r[i,2]:>{len_x}.{x_precision}f}\n")
+				f.write(f"{charges[i]:>{len_q}.{q_precision}f}") 
+			f.write(f"{r[i,0]:>{len_x}.{x_precision}f} " + \
+					f"{r[i,1]:>{len_x}.{x_precision}f} " + \
+					f"{r[i,2]:>{len_x}.{x_precision}f}\n")
 
 		if nbond:
 			f.write("\nBonds\n\n")
 			for i in range(nbond):
 				f.write(f"\t{i+1:<{len_nbond}} " + \
-						f"{int(bonds[i,0]):<{len_nbondType}}  " + \
+						f"{int(bonds[i,0]):<{len_nbondType}} " + \
 						f"{int(bonds[i,1]):<{len_natom}} " + \
 						f"{int(bonds[i,2]):<{len_natom}}\n")
 
@@ -513,7 +597,7 @@ def writeGeo(geoFile, dbox3, r, molecules='auto', types='auto', bonds=None, angl
 			f.write("\nAngles\n\n")
 			for i in range(nangle):
 				f.write(f"\t{i+1:<{len_nangle}} " + \
-						f"{int(angles[i,0]):<{len_nangleType}}  " + \
+						f"{int(angles[i,0]):<{len_nangleType}} " + \
 						f"{int(angles[i,1]):<{len_natom}} " + \
 						f"{int(angles[i,2]):<{len_natom}} " + \
 						f"{int(angles[i,3]):<{len_natom}}\n")
@@ -622,6 +706,61 @@ def magicPlot(pubReady=False):
 		plt.rcParams.update(params)
 	else:
 		plt.rcParams.update(paramsPub)
+
+
+### plot a some nice points
+def plotPoints(X, Y, title=None, figLabel="Points", Xlim='auto', Ylim='auto', Xlabel=None, Ylabel=None, **kwargs):
+	
+	### additional keyword args
+	S			= None		if 'S' not in kwargs else kwargs['S']
+	marker		= 'o'		if 'marker' not in kwargs else kwargs['marker']
+	color		= 'black'	if 'color' not in kwargs else kwargs['color']
+	edgecolor	= None		if 'edgecolor' not in kwargs else kwargs['edgecolor']
+	alpha		= None		if 'alpha' not in kwargs else kwargs['alpha']
+	zorder		= None		if 'zorder' not in kwargs else kwargs['zorder']
+	label		= None		if 'label' not in kwargs else kwargs['label']
+	E			= None		if 'E' not in kwargs else kwargs['E']
+	ecolor		= None		if 'ecolor' not in kwargs else kwargs['ecolor']
+	ecapsize	= None		if 'ecapsize' not in kwargs else kwargs['ecapsize']
+	elinewidth	= None		if 'elinewidth' not in kwargs else kwargs['elinewidth']
+	ax			= None		if 'ax' not in kwargs else kwargs['ax']
+
+	### interpret input
+	if ax is not None:
+		if figLabel != 'auto' and figLabel is not None:
+			print("Warining: Unused figure label input.")
+			figLabel = None
+	elif figLabel == 'auto':
+		figLabel = "Points"
+
+	### initialize figure
+	if ax is not None:
+		plt.sca(ax)
+	else:
+		plt.figure(figLabel)
+
+	### adjust markersize for scatter
+	if S is not None:
+		S = S**2 
+
+	### plot errorbars
+	if E is not None:
+		plt.errorbar(X, Y, E, fmt='none', ecolor=ecolor, capsize=ecapsize, linewidth=elinewidth, capthick=elinewidth)
+
+	### plot points
+	plt.scatter(X, Y, S, marker=marker, color=color, edgecolor=edgecolor, alpha=alpha, zorder=zorder, label=label)
+
+	### format
+	if Xlim != 'auto':
+		plt.xlim(Xlim)
+	if Ylim != 'auto':
+		plt.ylim(Ylim)
+	if Xlabel is not None:
+		plt.xlabel(Xlabel)
+	if Ylabel is not None:
+		plt.ylabel(Ylabel)
+	if title is not None:
+		plt.title(title)
 
 
 ### plot a nice line
@@ -1237,11 +1376,17 @@ def centerPointsMolecule(points, molecules, dbox3s, center=1, unwrap=True, repor
 	### interpret input
 	if ars.isnumber(dbox3s):
 		dbox3s = np.ones(nstep)*dbox3s
-	if ars.isarray(dbox3s) and ars.isnumber(dbox3s[0]) and len(dbox3s) == 3:
+	elif ars.isarray(dbox3s) and ars.isnumber(dbox3s[0]) and len(dbox3s) == 3:
 		dbox3s = np.ones((nstep,3))*dbox3s
-	elif not ars.isarray(dbox3s) or len(dbox3s) != nstep or not (ars.isnumber(dbox3s[0]) or (ars.isarray(dbox3s[0]) and len(dbox3s[0]) != 3)):
+	elif not ars.isarray(dbox3s) or len(dbox3s) != nstep or not ars.isarray(dbox3s[0]) or len(dbox3s[0]) != 3:
 		print("Error: Cannot center points - dbox3s must be number, nstep-element array, or nstep x 3 array.\n")
 		sys.exit()
+	if len(molecules) < npoint:
+		print("Error: Cannot center points - molecules must be npoint-element array")
+		sys.exit()
+	elif len(molecules) > npoint:
+		print("Warning: Molecules array has too many values, only using the first npoint values.")
+		molecules = molecules[:npoint]
 
 	### sort points by molecule
 	points_moleculed = ars.sortPointsByMolecule(points, molecules)
@@ -1583,13 +1728,6 @@ def createSafeFold(newFold):
 	os.makedirs(newFold, exist_ok=True)
 
 
-### creates new empty folder
-def createEmptyFold(newFold):
-	if os.path.exists(newFold):
-		shutil.rmtree(newFold)
-	os.makedirs(newFold)
-
-
 ### render array compactly
 def compressArr(A):
 	if not ars.isarray(A):
@@ -1627,60 +1765,5 @@ def isarray(x):
 	if isinstance(x, list) or isinstance(x, np.ndarray):
 		return True
 	return False
-
-
-### plot a some nice points
-def plotPoints(X, Y, title=None, figLabel="Points", Xlim='auto', Ylim='auto', Xlabel=None, Ylabel=None, **kwargs):
-	
-	### additional keyword args
-	S			= None		if 'S' not in kwargs else kwargs['S']
-	marker		= 'o'		if 'marker' not in kwargs else kwargs['marker']
-	color		= 'black'	if 'color' not in kwargs else kwargs['color']
-	edgecolor	= None		if 'edgecolor' not in kwargs else kwargs['edgecolor']
-	alpha		= None		if 'alpha' not in kwargs else kwargs['alpha']
-	zorder		= None		if 'zorder' not in kwargs else kwargs['zorder']
-	label		= None		if 'label' not in kwargs else kwargs['label']
-	E			= None		if 'E' not in kwargs else kwargs['E']
-	ecolor		= None		if 'ecolor' not in kwargs else kwargs['ecolor']
-	ecapsize	= None		if 'ecapsize' not in kwargs else kwargs['ecapsize']
-	elinewidth	= None		if 'elinewidth' not in kwargs else kwargs['elinewidth']
-	ax			= None		if 'ax' not in kwargs else kwargs['ax']
-
-	### interpret input
-	if ax is not None:
-		if figLabel != 'auto' and figLabel is not None:
-			print("Warining: Unused figure label input.")
-			figLabel = None
-	elif figLabel == 'auto':
-		figLabel = "Points"
-
-	### initialize figure
-	if ax is not None:
-		plt.sca(ax)
-	else:
-		plt.figure(figLabel)
-
-	### adjust markersize for scatter
-	if S is not None:
-		S = S**2 
-
-	### plot errorbars
-	if E is not None:
-		plt.errorbar(X, Y, E, fmt='none', ecolor=ecolor, capsize=ecapsize, linewidth=elinewidth, capthick=elinewidth)
-
-	### plot points
-	plt.scatter(X, Y, S, marker=marker, color=color, edgecolor=edgecolor, alpha=alpha, zorder=zorder, label=label)
-
-	### format
-	if Xlim != 'auto':
-		plt.xlim(Xlim)
-	if Ylim != 'auto':
-		plt.ylim(Ylim)
-	if Xlabel is not None:
-		plt.xlabel(Xlabel)
-	if Ylabel is not None:
-		plt.ylabel(Ylabel)
-	if title is not None:
-		plt.title(title)
 
 

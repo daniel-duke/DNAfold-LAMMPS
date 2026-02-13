@@ -26,7 +26,6 @@ def main():
 	parser.add_argument('--nstep_skip',		type=float,	default=0,		help='number of recorded initial steps to skip')
 	parser.add_argument('--coarse_time',	type=int,	default=1,		help='coarse factor for time steps')
 	parser.add_argument('--nstep_max',		type=float,	default=0,		help='max number of recorded steps to use, excluding initial frame (0 for all)')
-	parser.add_argument('--misFile',		type=str,	default=None,	help='name of misbinding file, which contains cutoffs and energies')
 	parser.add_argument('--saveFig',		type=int,	default=False,	help='whether to save pdf of figures')
 
 	### set arguments
@@ -36,7 +35,6 @@ def main():
 	nstep_skip = int(args.nstep_skip)
 	coarse_time = args.coarse_time
 	nstep_max = int(args.nstep_max)
-	misFile = args.misFile
 	saveFig = args.saveFig
 
 
@@ -73,7 +71,7 @@ def main():
 
 		### analyze hybridizations
 		hybFile = simFolds[i] + "analysis/hyb_status.dat"; print()
-		hyb_status_allSim[i], used_every_indiv = utils.readHybStatus(hybFile, nstep_skip, coarse_time, nstep_max=nstep_use, mis_status='mis', getUsedEvery=True)
+		hyb_status_allSim[i], used_every_indiv = utils.readHybStatus(hybFile, nstep_skip, coarse_time, nstep_max=nstep_use, getUsedEvery=True)
 
 		### check consistency of used step frequency
 		if i == 0: used_every = used_every_indiv
@@ -93,22 +91,6 @@ def main():
 	plotNhyb(hyb_status_allSim, n_scaf, used_every)
 	if saveFig: plt.savefig("analysis/figures/n_hyb_native.pdf")
 
-	### misbinding analysis
-	if misFile is not None:
-
-		### plot misbond-inclusive kinetics
-		if doKinetics:
-			plotKinetics(hyb_status_allSim, strands, n_scaf, used_every, True)
-			if saveFig: plt.savefig("analysis/figures/kinetics_all.pdf")
-
-		### plot total number of scaffold hybridizations
-		plotNhyb(hyb_status_allSim, n_scaf, used_every, True)
-		if saveFig: plt.savefig("analysis/figures/n_hyb_all.pdf")
-
-		### plot number of scaffold misbonds
-		plotNmis(hyb_status_allSim, n_scaf, used_every, misFile)
-		if saveFig: plt.savefig("analysis/figures/n_mis.pdf")
-
 	### display
 	if not saveFig: plt.show()
 
@@ -117,15 +99,15 @@ def main():
 ### Plotters
 
 ### plot free staple kinetics
-def plotKinetics(hyb_status_allSim, strands, n_scaf, used_every, includeMis=False):
+def plotKinetics(hyb_status_allSim, strands, n_scaf, used_every):
 	nsim = hyb_status_allSim.shape[0]
 	nstep = hyb_status_allSim.shape[1]
 
 	### figure out figure label
-	figLabel = "Kinetics" if not includeMis else "Mis Kinetics"
+	figLabel = "Kinetics"
 
 	### calculations
-	conc_avg, conc_sem, conc_min = calcKinetics(hyb_status_allSim, strands, n_scaf, includeMis)
+	conc_avg, conc_sem, conc_min = calcKinetics(hyb_status_allSim, strands, n_scaf)
 	error_min = np.maximum(conc_avg - conc_sem, conc_min*np.ones(nstep))
 	error_max = conc_avg + conc_sem
 	time = utils.getTime(nstep, used_every)
@@ -143,15 +125,15 @@ def plotKinetics(hyb_status_allSim, strands, n_scaf, used_every, includeMis=Fals
 
 
 ### plot number of hybridizations
-def plotNhyb(hyb_status_allSim, n_scaf, used_every, includeMis=False):
+def plotNhyb(hyb_status_allSim, n_scaf, used_every):
 	nsim = hyb_status_allSim.shape[0]
 	nstep = hyb_status_allSim.shape[1]
 
 	### figure out figure label
-	figLabel = "N Hyb" if not includeMis else "Mis N Hyb"
+	figLabel = "N Hyb"
 
 	### calculations
-	n_hyb_avg, n_hyb_sem = calcNhyb(hyb_status_allSim, n_scaf, includeMis)
+	n_hyb_avg, n_hyb_sem = calcNhyb(hyb_status_allSim, n_scaf)
 	error_min = n_hyb_avg - n_hyb_sem
 	error_max = n_hyb_avg + n_hyb_sem
 	time = utils.getTime(nstep, used_every)
@@ -166,33 +148,6 @@ def plotNhyb(hyb_status_allSim, n_scaf, used_every, includeMis=False):
 	plt.ylabel("N\\textsubscript{hyb}")
 	plt.ylim(-n_scaf*0.05, n_scaf*1.05)
 	plt.title("Number of Scaffold Hybridizations")
-	plt.legend()
-
-
-### plot number of hybridizations
-def plotNmis(hyb_status_allSim, n_scaf, used_every, misFile):
-	nsim = hyb_status_allSim.shape[0]
-	nstep = hyb_status_allSim.shape[1]
-
-	### get misbinding energies
-	Us_mis = utils.readMis(misFile)[1]
-	nmisBond = len(Us_mis)
-
-	### calculate free staple concentrations
-	n_mis_avg, n_mis_sem = calcNmis(hyb_status_allSim, n_scaf, nmisBond)
-	error_min = n_mis_avg - n_mis_sem
-	error_max = n_mis_avg + n_mis_sem
-	time = utils.getTime(nstep, used_every)
-
-	### plot
-	ars.magicPlot()
-	plt.figure("N Mis")
-	for m in range(nmisBond):
-		plt.plot(time, n_mis_avg[m], label=f'$U = {Us_mis[m]:0.2f}$')
-		if nsim > 1: plt.fill_between(time, error_min[m], error_max[m], alpha=0.3)
-	plt.xlabel("Time [s]")
-	plt.ylabel("N\\textsubscript{mis}")
-	plt.title("Number of Scaffold Misbonds")
 	plt.legend()
 
 
@@ -215,10 +170,7 @@ def readConn(connFile):
 ### Calculation Managers
 
 ### calculate free staple concentrations
-def calcKinetics(hyb_status_allSim, strands, n_scaf, includeMis=False):
-	if includeMis:
-		hyb_status_allSim = copy.deepcopy(hyb_status_allSim)
-		hyb_status_allSim[hyb_status_allSim>1] = 1
+def calcKinetics(hyb_status_allSim, strands, n_scaf):
 	nsim = hyb_status_allSim.shape[0]
 	nstep = hyb_status_allSim.shape[1]
 	nbead = hyb_status_allSim.shape[2]
@@ -239,10 +191,7 @@ def calcKinetics(hyb_status_allSim, strands, n_scaf, includeMis=False):
 
 
 ### calculate number of hybridizations
-def calcNhyb(hyb_status_allSim, n_scaf, includeMis=False):
-	if includeMis: 
-		hyb_status_allSim = copy.deepcopy(hyb_status_allSim)
-		hyb_status_allSim[hyb_status_allSim>1] = 1
+def calcNhyb(hyb_status_allSim, n_scaf):
 	nstep = hyb_status_allSim.shape[1]
 	n_hyb_avg = np.zeros(nstep)
 	n_hyb_sem = np.zeros(nstep)
@@ -251,20 +200,6 @@ def calcNhyb(hyb_status_allSim, n_scaf, includeMis=False):
 		n_hyb_avg[i] = np.mean(n_hyb_indiv)
 		n_hyb_sem[i] = ars.calcSEM(n_hyb_indiv)
 	return n_hyb_avg, n_hyb_sem
-
-
-### calculate number of misbonds
-def calcNmis(hyb_status_allSim, n_scaf, nmisBond):
-	nstep = hyb_status_allSim.shape[1]
-	n_mis_avg = np.zeros((nmisBond,nstep))
-	n_mis_sem = np.zeros((nmisBond,nstep))
-	for m in range(nmisBond):
-		hyb_val = 1+(m+1)/100
-		for i in range(nstep):
-			n_mis_indiv = np.sum(hyb_status_allSim[:,i,:n_scaf]==hyb_val,axis=1)
-			n_mis_avg[m,i] = np.mean(n_mis_indiv)
-			n_mis_sem[m,i] = ars.calcSEM(n_mis_indiv)
-	return n_mis_avg, n_mis_sem
 
 
 ### run the script

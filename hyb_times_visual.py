@@ -80,7 +80,7 @@ def main():
 
 	### get pickled data
 	connFile = "analysis/connectivity_vars.pkl"
-	strands, bonds_backbone, complements, n_scaf, nbead, scaf_shift = readConn(connFile)
+	strands, sizes, bonds_backbone, complements, n_scaf, nbead, scaf_shift = readConn(connFile)
 
 	### prepare position data
 	if position_src == 'cadnano':
@@ -97,9 +97,6 @@ def main():
 	nstep_min = int(min(nstep_allSim))
 	nstep_use = nstep_min if nstep_max == 0 else min([nstep_min,nstep_max+1])
 
-	### determine how to handle misbonds
-	mis_status = 'hyb' if includeMis else 'none'
-
 	### determine which scaffold beads have no complements
 	is_noCompScaf = [ len(c)==0 for c in complements[:n_scaf] ]
 
@@ -113,7 +110,7 @@ def main():
 
 		### analyze hybridizations
 		hybFile = simFolds[i] + "analysis/hyb_status.dat"; print()
-		hyb_status_allSim[i], used_every_indiv = utils.readHybStatus(hybFile, nstep_max=nstep_use, n_read=n_scaf, mis_status=mis_status, getUsedEvery=True)
+		hyb_status_allSim[i], used_every_indiv = utils.readHybStatus(hybFile, sizes, nstep_max=nstep_use, n_read=n_scaf, includeMis=includeMis, getUsedEvery=True)
 		first_hyb_times_scaled_allSim[i] = utils.calcFirstHybTimes(hyb_status_allSim[i], n_scaf)
 		
 		### adjustments for beads with no complements
@@ -169,9 +166,9 @@ def writeAtomDump(outDatFile, dbox3, r, colors, dump_every):
 			f.write(f"ITEM: TIMESTEP\n{i*dump_every}\n")
 			f.write(f"ITEM: NUMBER OF ATOMS\n{npoint}\n")
 			f.write(f"ITEM: BOX BOUNDS pp pp pp\n")
-			f.write(f"-{dbox3[0]/2:0{len_dbox3+3}.2f} {dbox3[0]/2:0{len_dbox3+3}.2f} xlo xhi\n")
-			f.write(f"-{dbox3[1]/2:0{len_dbox3+3}.2f} {dbox3[1]/2:0{len_dbox3+3}.2f} ylo yhi\n")
-			f.write(f"-{dbox3[2]/2:0{len_dbox3+3}.2f} {dbox3[2]/2:0{len_dbox3+3}.2f} zlo zhi\n")
+			f.write(f"-{dbox3[0]/2:<{len_dbox3+3}.2f} {dbox3[0]/2:<{len_dbox3+3}.2f} xlo xhi\n")
+			f.write(f"-{dbox3[1]/2:<{len_dbox3+3}.2f} {dbox3[1]/2:<{len_dbox3+3}.2f} ylo yhi\n")
+			f.write(f"-{dbox3[2]/2:<{len_dbox3+3}.2f} {dbox3[2]/2:<{len_dbox3+3}.2f} zlo zhi\n")
 			f.write(f"ITEM: ATOMS id q xs ys zs\n")
 			for j in range(npoint):
 				f.write(f"{j+1:<{len_npoint}} " + \
@@ -232,13 +229,14 @@ def readConn(connFile):
 	with open(connFile, 'rb') as f:
 		params = pickle.load(f)
 	strands = params['strands']
+	sizes = params['sizes']
 	bonds_backbone = params['bonds_backbone']
 	complements = params['complements']
 	n_scaf = params['n_scaf']
 	nbead = params['nbead']
 	circularScaf = params['circularScaf']
 	scaf_shift = 0 if circularScaf else params['scaf_shift']
-	return strands, bonds_backbone, complements, n_scaf, nbead, scaf_shift
+	return strands, sizes, bonds_backbone, complements, n_scaf, nbead, scaf_shift
 
 
 ################################################################################

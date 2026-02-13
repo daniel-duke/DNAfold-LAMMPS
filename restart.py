@@ -28,7 +28,7 @@ def main():
 	parser.add_argument('--simFold',	type=str,	default=None,	help='name of simulation folder, used if no copies file, defaults to current folder')
 	parser.add_argument('--nstep',		type=float,	required=True,	help='number of simulation steps')
 	parser.add_argument('--astapFile',	type=str,	default=None,	help='if adding staples, path to add staple file')
-	parser.add_argument('--rseed',		type=int,	default=None,	help='random seed, used for initializing positions if adding staples and random seeds not found in copies file')
+	parser.add_argument('--rseed',		type=int,	default=None,	help='if adding staples, random seed for initializing staple positions, only used if copies file does not contain random seeds')
 
 	### parameters
 	r12_eq = 2.72				# if adding staples, equilibrium bead separation
@@ -51,7 +51,7 @@ def main():
 
 	### get random seeds
 	if astapFile is not None:
-		rseeds = utils.getRseeds(copiesFile, rseed)
+		rseeds = utils.getRseeds(copiesFile, rseed, rseed_seq=1)
 
 	### loop over simulations
 	for i in range(nsim):
@@ -65,21 +65,20 @@ def main():
 
 			### read geometry file
 			geoFile = simFolds[i] + "restart_geometry.out"
-			r, molecules, types, charges, bonds, angles, extras, dbox = ars.readGeo(geoFile, extraLabel="CFs", getDbox=True)
-			strands = molecules[:-1]
+			r, molecules, types, bonds, angles, extras, dbox = ars.readGeo(geoFile, extraLabel="extras", getDbox=True)
 
 			### create random number generator
 			rng = np.random.default_rng(rseeds[i])
 
 			### add staples
-			nstrand = max(strands)
+			nstrand = max(molecules)
 			is_add_strand = readAstap(astapFile, nstrand)
-			r, types = addStap(r, strands, types, is_add_strand, r12_eq, sigma, dbox, rng)
+			r, types = addStap(r, molecules, types, is_add_strand, r12_eq, sigma, dbox, rng)
 			bonds = updateBondTypes(bonds, types)
 
 			### write geometry file
 			outGeoFile = simFolds[i] + "restart_geometry.in"
-			ars.writeGeo(outGeoFile, dbox, r, molecules, types, bonds, angles, nbondType=nbondType, nangleType=2, charges=charges, extras=extras)
+			ars.writeGeo(outGeoFile, dbox, r, molecules, types, bonds, angles, natomType=3, nbondType=nbondType, nangleType=2, extras=extras, x_precision=4, e_precision=0)
 
 
 ################################################################################
@@ -96,6 +95,7 @@ def editInput(lammpsFile, nstep, astapFile):
 	### initialize
 	content_out = []
 	nbondType = 0
+	T = None
 	i = 0
 
 	### loop over input content lines
@@ -107,16 +107,10 @@ def editInput(lammpsFile, nstep, astapFile):
 		### set how to read geometry
 		if content_in[i].startswith("## Geometry"):
 
-			### get fix CFs line
-			if content_in[i+1].startswith("read_restart"):
-				line_fixCFs = content_in[i+2]
-			else:
-				line_fixCFs = content_in[i+1]
-
 			### if adding stales, use geometry
 			if astapFile is not None:
-				content_out.append(line_fixCFs)
-				content_out.append("read_data       restart_geometry.in fix CFs NULL Extras &\n")
+				content_out.append("fix extras      all property/atom i_size i_hyb_status i_is_crossover\n")
+				content_out.append("read_data       restart_geometry.in fix extras NULL Extras &\n")
 				content_out.append("                extra/bond/per/atom 10 &\n")
 				content_out.append("                extra/angle/per/atom 10 &\n")
 				content_out.append("                extra/special/per/atom 100\n")
@@ -124,37 +118,44 @@ def editInput(lammpsFile, nstep, astapFile):
 			### otherwise, use binary
 			else:
 				content_out.append("read_restart    restart_binary2.out\n")
-				content_out.append(line_fixCFs)
-				
+				content_out.append("fix extras      all property/atom i_size i_hyb_status i_is_crossover\n")
+			
 			### skip the appropriate number of lines
-			if content_in[i+1].startswith("read_restart"):
-				i += 2
-			else:
+			if content_in[i+2].startswith("read_data"):
 				i += 5
-
-		### remove scaffold relaxation
-		elif content_in[i].startswith("## Relaxation"):
-			content_out.pop()
-			i += 10
-
-		### run a single step before dumps
-		elif content_in[i].startswith("## Production"):
-			if not content_in[i+4].startswith("run"):
-				content_out.append(content_in[i+1])
-				content_out.append(content_in[i+2])
-				content_out.append(content_in[i+3])
-				content_out.append("run             1\n")
-				i += 3
-
-		### adjust run time
-		elif content_in[i].startswith("## Go Time"):
-			content_out.append(f"run             {int(nstep-1)}\n")
-			i += 1
+			elif content_in[i+1].startswith("read_restart"):
+				i += 2
 
 		### count bond types
 		elif content_in[i].startswith("bond_coeff"):
 			bondType = int(content_in[i].split()[1])
 			nbondType = max(bondType,nbondType)
+
+		### get temperature
+		elif content_in[i].startswith("variable"):
+			line = content_in[i].split()
+			if line[1] == "T":
+				if line[3].startswith("ramp"):
+					content_out.pop()
+					T = float(line[3].split("(")[1].split(")")[0].split(",")[1])
+					content_out.append(f"variable        T equal {T:0.2f}")
+				else:
+					T = float(line[3])
+
+		### remove scaffold relaxation
+		elif content_in[i].startswith("## Relaxation"):
+			content_out.pop()
+			i += 8
+
+		### run a single step before dumps
+		elif content_in[i].startswith("## Output"):
+			if not content_in[i+1].startswith("run"):
+				content_out.append("run             1\n")
+
+		### adjust run time
+		elif content_in[i].startswith("timestep"):
+			content_out.append(f"run             {int(nstep-1)}\n")
+			i += 1
 
 		### next line
 		i += 1
