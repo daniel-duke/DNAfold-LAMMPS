@@ -824,7 +824,7 @@ def enumerateAllFeatures(scaffold, staples, p):
 
 ### build core groups for all features, deduplicate
 def buildAllCoreGroups(scaffold, staples, features, p):
-	grouped = set()		# (strand, ni) tuples to track grouped nucleotides
+	grouped = set()
 	groups = []
 
 	for feat in features:

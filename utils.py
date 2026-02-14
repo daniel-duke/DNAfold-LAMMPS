@@ -398,7 +398,7 @@ def initPositionsCaDNAno(cadFile, scaf_shift=0):
 	print("Initializing positions from caDNAno...")
 
 	### parse caDNAno file
-	strands, _, row_index, col_index, dep_index = buildDNAfoldModel(cadFile)
+	strands, _, row_index, col_index, dep_index, is_half_bead = buildDNAfoldModel(cadFile)
 	strands = np.array(strands)+1
 	n_ori = len(strands)
 
@@ -414,6 +414,12 @@ def initPositionsCaDNAno(cadFile, scaf_shift=0):
 		r[bi,0] = (col_index[bi]-col_middle)*2.4
 		r[bi,1] = (row_index[bi]-row_middle)*2.4
 		r[bi,2] = (dep_index[bi]-dep_middle)*2.72
+
+		### offset half beads by half a bead spacing
+		if is_half_bead[bi] == 1:
+			r[bi,2] += 0.5*2.72
+		elif is_half_bead[bi] == 2:
+			r[bi,2] -= 0.5*2.72
 
 	### center about scaffold
 	n_scaf = sum(strands==1)
@@ -520,161 +526,205 @@ def getTime(nstep, dump_every, dt=0.01, scale=5200):
 ### translate caDNAno design to DNAfold model
 def buildDNAfoldModel(cadFile):
 
+	### parameters
+	nnt_bead = 8
+	nnt_bead_half = 4
+
 	### parse the caDNAno file
 	scaffold, staples, fiveP_end_scaf, fiveP_ends_stap, nnt_scaf, nnt_stap, vstrand_rows, vstrand_cols = parseCaDNAno(cadFile)
 
 	### initial calculations
 	print("Building DNAfold model...")
-	nnt_bead = 8
-	n_scaf = nnt_scaf // nnt_bead
-	n_stap = nnt_stap // nnt_bead
-	n_ori = n_scaf + n_stap
-	print("Using " + str(n_scaf) + " scaffold beads and " + str(n_stap) + " staple beads.")
 
 	### initialze interaction and geometry arrays
-	strands = [0 for i in range(n_ori)]
-	backbone_neighbors = [[-1,-1] for i in range(n_ori)]
-	complements = [-1 for i in range(n_ori)]
-	row_index = [0 for i in range(n_ori)]
-	col_index = [0 for i in range(n_ori)]
-	dep_index = [0 for i in range(n_ori)]
+	strands = []
+	complements = []
+	row_index = []
+	col_index = []
+	dep_index = []
+	is_half_bead = []
 
-	### initialize nucleotide and bead indices
-	ni_current = 0
-	bi_current = 0
+	### initialize bead index
+	bi_curr = 0
 
 	### kick off nucleotide and bead indexing with 5' scaffold end
-	ni_scaffoldArr = find(fiveP_end_scaf[0], fiveP_end_scaf[1], scaffold)
-	scaffold[ni_scaffoldArr].extend([ni_current, bi_current])
-	vstrand = scaffold[ni_scaffoldArr][0]
+	ni = find(fiveP_end_scaf[0], fiveP_end_scaf[1], scaffold)
+	scaffold[ni].append(bi_curr)
+	vstrand = scaffold[ni][0]
 	vstrand_prev = vstrand
+	bi_prev = bi_curr
 
-	### gather 3D positions
-	row_index[bi_current] = vstrand_rows[vstrand]
-	col_index[bi_current] = vstrand_cols[vstrand]
-	dep_index[bi_current] = scaffold[ni_scaffoldArr][1] // nnt_bead
+	### create bead
+	strands.append(0)
+	complements.append(-1)
+	row_index.append(vstrand_rows[vstrand])
+	col_index.append(vstrand_cols[vstrand])
+	dep_index.append(scaffold[ni][1] // nnt_bead)
+	is_half_bead.append(0)
 
 	### error message
-	if scaffold[ni_scaffoldArr][0] % 2 == 0:
-		if scaffold[ni_scaffoldArr][1] % nnt_bead != 0:
-			print(f"Error: Scaffold 5' end not located at multiple-of-8 position (vstrand {vstrand}).\n")
-			sys.exit()
-	elif scaffold[ni_scaffoldArr][1] % nnt_bead != 7:
-		print(f"Error: Scaffold 5' end not located at multiple-of-8 position (vstrand {vstrand}).\n")
+	dir_3p = getDir3pScaf(scaffold[ni][0])
+	if not isFeatureLegal(ni, -dir_3p, nnt_bead_half):
+		print(f"Error: Scaffold 5' end not located at multiple-of-4 position (vstrand {vstrand}).\n")
 		sys.exit()
 
-	### track along scaffold until 3' end eached
-	while scaffold[ni_scaffoldArr][4] != -1:
-		ni_scaffoldArr = find(scaffold[ni_scaffoldArr][4], scaffold[ni_scaffoldArr][5], scaffold)
+	### identify half bead
+	if not isFeatureLegal(ni, -dir_3p, nnt_bead):
+		is_half_bead[-1] = 2
 
-		### update nucleotide and bead indices
-		ni_current += 1
-		bi_current = ni_current // nnt_bead
-		scaffold[ni_scaffoldArr].extend([ni_current, bi_current])
-		vstrand = scaffold[ni_scaffoldArr][0]
+	### track along scaffold until 3' end reached
+	while scaffold[ni][4] != -1:
+		ni = find(scaffold[ni][4], scaffold[ni][5], scaffold)
+		vstrand = scaffold[ni][0]
 
-		### store vstrand and backbone bonds for new beads
-		if bi_current > (ni_current-1) // nnt_bead:
-			backbone_neighbors[bi_current][0] = bi_current-1
-			backbone_neighbors[bi_current-1][1] = bi_current
-
-			### gather 3D positions
-			row_index[bi_current] = vstrand_rows[vstrand]
-			col_index[bi_current] = vstrand_cols[vstrand]
-			dep_index[bi_current] = scaffold[ni_scaffoldArr][1] // nnt_bead
-
-		### error message
+		### check for new bead
+		dir_3p = getDir3pScaf(scaffold[ni][0])
+		if isFeatureLegal(ni, -dir_3p, nnt_bead):
+			bi_curr += 1
 		elif vstrand != vstrand_prev:
-			print(f"Error: Scaffold crossover not located at nultiple-of-8 position (vstrand {vstrand}).\n")
-			sys.exit()
+			if isFeatureLegal(ni, -dir_3p, nnt_bead_half):
+				bi_curr += 1
+			else:
+				print(f"Error: Scaffold crossover not located at multiple-of-4 position (vstrand {vstrand}).\n")
+				sys.exit()
+
+		### update scaffold array with bead index for current nucleotide
+		scaffold[ni].append(bi_curr)
+
+		### look for new bead
+		if bi_curr > bi_prev:
+
+			### create bead
+			strands.append(0)
+			complements.append(-1)
+			row_index.append(vstrand_rows[vstrand])
+			col_index.append(vstrand_cols[vstrand])
+			dep_index.append(scaffold[ni][1] // nnt_bead)
+			is_half_bead.append(0)
+
+			### identify half beads
+			if not isFeatureLegal(ni, -dir_3p, nnt_bead):
+				is_half_bead[-1] = 2
+				is_half_bead[-2] = 1
+
+		### update trackers
+		bi_prev = bi_curr
 		vstrand_prev = vstrand
 
 	### error message
-	if scaffold[ni_scaffoldArr][0] % 2 == 0:
-		if scaffold[ni_scaffoldArr][1] % nnt_bead != 7:
-			print(f"Error: Scaffold 3' end not located at multiple-of-8 position (vstrand {vstrand}).\n")
-			sys.exit()
-	elif scaffold[ni_scaffoldArr][1] % nnt_bead != 0:
-		print(f"Error: Scaffold 3' end not located at multiple-of-8 position (vstrand {vstrand}).\n")
+	dir_3p = getDir3pScaf(scaffold[ni][0])
+	if not isFeatureLegal(ni, dir_3p, nnt_bead_half):
+		print(f"Error: Scaffold 3' end not located at multiple-of-4 position (vstrand {vstrand}).\n")
 		sys.exit()
+
+	### identify half bead
+	if not isFeatureLegal(ni, dir_3p, nnt_bead):
+		is_half_bead[-1] = 1
+
+	### count scaffold beads
+	n_scaf = bi_curr + 1
 
 	### loop over staples
 	nstap = len(fiveP_ends_stap)
 	for sti in range(nstap):
 
-		### new nucleotide and bead incides
-		ni_current += 1
-		bi_current = ni_current // nnt_bead
+		### initialize bead index
+		bi_curr += 1
 
 		### pick up nucleotide and bead indexing with 5' staple end
-		ni_staplesArr = find(fiveP_ends_stap[sti][0], fiveP_ends_stap[sti][1], staples)
-		staples[ni_staplesArr].extend([ni_current, bi_current])
-		strands[bi_current] = sti+1
-		vstrand = staples[ni_staplesArr][0]
+		ni = find(fiveP_ends_stap[sti][0], fiveP_ends_stap[sti][1], staples)
+		staples[ni].append(bi_curr)
+		strands.append(sti+1)
+		vstrand = staples[ni][0]
 		vstrand_prev = vstrand
+		bi_prev = bi_curr
 
-		### gather 3D positions
-		row_index[bi_current] = vstrand_rows[vstrand]
-		col_index[bi_current] = vstrand_cols[vstrand]
-		dep_index[bi_current] = staples[ni_staplesArr][1] // nnt_bead
+		### create bead
+		complements.append(-1)
+		row_index.append(vstrand_rows[vstrand])
+		col_index.append(vstrand_cols[vstrand])
+		dep_index.append(staples[ni][1] // nnt_bead)
+		is_half_bead.append(0)
+
+		### error message
+		dir_3p = getDir3pStap(staples[ni][0])
+		if not isFeatureLegal(ni, -dir_3p, nnt_bead_half):
+			print(f"Error: Staple 5' end not located at multiple-of-4 position (vstrand {vstrand}).\n")
+			sys.exit()
+
+		### identify half bead
+		if not isFeatureLegal(ni, -dir_3p, nnt_bead):
+			is_half_bead[-1] = 2
 
 		### identify paired beads
-		if scaffold[ni_staplesArr][2] != -1 or scaffold[ni_staplesArr][4] != -1:
-			complements[scaffold[ni_staplesArr][7]] = bi_current
-			complements[bi_current] = scaffold[ni_staplesArr][7]
+		if scaffold[ni][2] != -1 or scaffold[ni][4] != -1:
+			complements[scaffold[ni][6]] = bi_curr
+			complements[bi_curr] = scaffold[ni][6]
 
-		### error message
-		if staples[ni_staplesArr][0] % 2 == 0:
-			if staples[ni_staplesArr][1] % nnt_bead != 7:
-				print(f"Error: Staple 5' end not located at multiple-of-8 position (vstrand {vstrand}).\n")
-				sys.exit()
-		elif staples[ni_staplesArr][1] % nnt_bead != 0:
-			print(f"Error: Staple 5' end not located at multiple-of-8 position (vstrand {vstrand}).\n")
-			sys.exit()
+		### track along staple until 3' end reached
+		while staples[ni][4] != -1:
+			ni = find(staples[ni][4], staples[ni][5], staples)
+			vstrand = staples[ni][0]
 
-		### track along staple until 3' end eached
-		while staples[ni_staplesArr][4] != -1:
-			ni_staplesArr = find(staples[ni_staplesArr][4], staples[ni_staplesArr][5], staples)
+			### check for new bead
+			dir_3p = getDir3pStap(staples[ni][0])
+			if isFeatureLegal(ni, -dir_3p, nnt_bead):
+				bi_curr += 1
+			elif vstrand != vstrand_prev:
+				if isFeatureLegal(ni, -dir_3p, nnt_bead_half):
+					bi_curr += 1
+				else:
+					print(f"Error: Staple crossover not located at multiple-of-4 position (vstrand {vstrand}).\n")
+					sys.exit()
 
-			### update nucleotide and bead indices
-			ni_current += 1
-			bi_current = ni_current // nnt_bead
-			staples[ni_staplesArr].extend([ni_current, bi_current])
-			vstrand = staples[ni_staplesArr][0]
+			### update staple array with bead index
+			staples[ni].append(bi_curr)
 
-			### store vstrand, strand, and backbone bonds for new beads
-			if bi_current > (ni_current-1) // nnt_bead:
-				strands[bi_current] = sti+1
-				backbone_neighbors[bi_current][0] = bi_current-1
-				backbone_neighbors[bi_current-1][1] = bi_current
+			### look for new bead
+			if bi_curr > bi_prev:
+				strands.append(sti+1)
 
-				### gather 3D positions
-				row_index[bi_current] = vstrand_rows[vstrand]
-				col_index[bi_current] = vstrand_cols[vstrand]
-				dep_index[bi_current] = staples[ni_staplesArr][1] // nnt_bead
+				### create bead
+				complements.append(-1)
+				row_index.append(vstrand_rows[vstrand])
+				col_index.append(vstrand_cols[vstrand])
+				dep_index.append(staples[ni][1] // nnt_bead)
+				is_half_bead.append(0)
+
+				### identify half beads
+				if not isFeatureLegal(ni, -dir_3p, nnt_bead):
+					is_half_bead[-1] = 2
+					is_half_bead[-2] = 1
 
 				### identify paired beads
-				if scaffold[ni_staplesArr][2] != -1 or scaffold[ni_staplesArr][4] != -1:
-					complements[scaffold[ni_staplesArr][7]] = bi_current
-					complements[bi_current] = scaffold[ni_staplesArr][7]
+				if scaffold[ni][2] != -1 or scaffold[ni][4] != -1:
+					complements[scaffold[ni][6]] = bi_curr
+					complements[bi_curr] = scaffold[ni][6]
 
-				### error message
-				elif vstrand != vstrand_prev:
-					print(f"Error: Staple crossover not located at nultiple-of-8 position (vstrand {vstrand}).\n")
-					sys.exit()
-				vstrand_prev = vstrand
+			### update trackers
+			bi_prev = bi_curr
+			vstrand_prev = vstrand
 
 		### error message
-		if staples[ni_staplesArr][0] % 2 == 0:
-			if staples[ni_staplesArr][1] % nnt_bead != 0:
-				print(f"Error: Staple 3' end not located at multiple-of-8 position (vstrand {vstrand}).\n")
-				sys.exit()
-		elif staples[ni_staplesArr][1] % nnt_bead != 7:
-			print(f"Error: Staple 3' end not located at multiple-of-8 position (vstrand {vstrand}).\n")
+		dir_3p = getDir3pStap(staples[ni][0])
+		if not isFeatureLegal(ni, dir_3p, nnt_bead_half):
+			print(f"Error: Staple 3' end not located at multiple-of-4 position (vstrand {vstrand}).\n")
 			sys.exit()
 
+		### identify half bead
+		if not isFeatureLegal(ni, dir_3p, nnt_bead):
+			is_half_bead[-1] = 1
+
+	### count beads
+	n_ori = bi_curr + 1
+	n_stap = n_ori - n_scaf
+	print("Using " + str(n_scaf) + " scaffold beads and " + str(n_stap) + " staple beads.")
+
+	### convert to numpy
+	is_half_bead = np.array(is_half_bead, dtype=int)
+
 	### results
-	return strands, complements, row_index, col_index, dep_index
+	return strands, complements, row_index, col_index, dep_index, is_half_bead
 
 
 ### extract necessary info from caDNAno file
@@ -771,4 +821,19 @@ def find(strand, index, list):
 			return i
 	print("Error: Index not found in strand/index list.\n")
 	sys.exit()
+
+
+### get 3p direction for scaffold nucletide
+def getDir3pScaf(vstrand):
+	return 1 - 2*(vstrand % 2)
+
+
+### get 3p direction for staple nucleotide
+def getDir3pStap(vstrand):
+	return 2*(vstrand % 2) - 1
+
+
+### check if feature at given location is compatible with DNAfold
+def isFeatureLegal(ni, dir_feature, nnt_bead):
+	return (2*ni+dir_feature+1)%(2*nnt_bead) == 0
 

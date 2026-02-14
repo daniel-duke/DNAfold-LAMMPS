@@ -25,7 +25,7 @@ class parameters:
 		self.seqDepHyb = params['seqDepHyb']
 		self.misbinding = params['misbinding']
 		self.nlevel_U = params['nlevel_U']
-		self.nlevel_T = params['nlevel_T']
+		self.npoint_T = params['npoint_T']
 		self.debug = params['debug']
 		self.nnt_bead = params['nnt_bead']
 		self.sigma = params['sigma']
@@ -83,21 +83,21 @@ class parameters:
 			self.paramFlag = True
 
 		### check temperature level compatibility with energy levels
-		if self.nlevel_U == 1 and self.nlevel_T > 1:
+		if self.nlevel_U == 1 and self.npoint_T > 1:
 			print("Flag: Temperature dependenct hybridization requires more than 1 energy level, setting temperature levels to 1.")
-			self.nlevel_T = 1
+			self.npoint_T = 1
 			self.paramFlag = True
 
 		### check temperature levels compatibility with temperature
-		if self.T_init != self.T_final and self.nlevel_T == 1:
+		if self.T_init != self.T_final and self.npoint_T == 1:
 			print("Flag: Temperature ramps require more than 1 hybridization temperature level, setting final temperature to initial.")
 			self.T_final = self.T_init
 			self.paramFlag = True
 
 		### check temperature levels compatibility with temperature
-		if self.T_init == self.T_final and self.nlevel_T > 1:
+		if self.T_init == self.T_final and self.npoint_T > 1:
 			print("Flag: No need for multiple hybridization temperature levels for isothermal simulations, setting temperature levels to 1.")
-			self.nlevel_T = 1
+			self.npoint_T = 1
 			self.paramFlag = True
 
 		### check energy levels compatibility with temperature and sequence dependence
@@ -136,13 +136,14 @@ class parameters:
 			f.write(f"reserveStap       {self.reserveStap}\n")
 			f.write(f"forceBind         {self.forceBind}\n")
 			f.write(f"startBound        {self.startBound}\n")
+
+			f.write("\n## Hybridization\n")
 			f.write(f"seqDepHyb         {self.seqDepHyb}\n")
 			f.write(f"misbinding        {self.misbinding}\n")
 			f.write(f"nlevel_U          {self.nlevel_U}\n")
-			f.write(f"nlevel_T          {self.nlevel_T}\n")
-
+			f.write(f"npoint_T          {self.npoint_T}\n")
 			f.write(f"U_hyb [kcal]      {self.U_hyb:0.2f}")
-			if self.nlevel_U > 1 or self.nlevel_T > 1:
+			if self.nlevel_U > 1 or self.npoint_T > 1:
 				f.write(" (unused)")
 			f.write("\n")
 
@@ -159,9 +160,9 @@ class parameters:
 			f.write(f"U_mis_min [kcal]  {self.U_mis_min:0.2f}")
 			if not self.misbinding:
 				f.write(" (unused)")
-			f.write("\n\n")
+			f.write("\n")
 			
-			f.write("## Random Seeds\n")
+			f.write("\n## Random Seeds\n")
 			f.write(f"rseeds            {ars.compressArr(rseeds)}\n")
 			f.write(f"rseeds_seq        {ars.compressArr(rseeds_seq)}")
 

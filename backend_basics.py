@@ -56,10 +56,9 @@ def main():
 	scaf_shift = args.scaf_shift
 
 	### interpret input
-	if nstep_max == 0:
+	nstep_max += 1
+	if nstep_max == 1:
 		nstep_max = 'all'
-	else:
-		nstep_max += 1
 
 	### set file names
 	if geoFileName is None:
@@ -189,18 +188,21 @@ def readHybParams(hybFile, nbead):
 
 			### identiry types sections
 			if line.upper() == "TYPES":
-				inTypesSection = True
-				inPairsSection = False
+				inSection = "types"
+				continue
+
+			### identify pairs section
+			if line.upper() == "TEMPS":
+				inSection = "temps"
 				continue
 
 			### identify pairs section
 			if line.upper() == "PAIRS":
-				inPairsSection = True
-				inTypesSection = False
+				inSection = "pairs"
 				continue
 
 			### parse types line
-			if inTypesSection:
+			if inSection == "types":
 				values = line.split()
 				if len(values) < 2:
 					continue
@@ -211,7 +213,7 @@ def readHybParams(hybFile, nbead):
 				btypes_hyb.append([btype,energy])
 
 			### parse pairs line
-			if inPairsSection:
+			if inSection == "pairs":
 				values = line.split()
 				if len(values) < 3:
 					continue
