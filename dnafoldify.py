@@ -1472,7 +1472,7 @@ def fixFull(nts, ntCs, colors, colorCs, shift_count, ni_init, dir_3p, p, j, loop
 
 		### write caDNAno before shift, then shift
 		if shift_count+1 == p.nshift:
-			if dir_3p == 1 - 2*(nts[ni_init][0]//2):
+			if dir_3p == getDir3pScaf(nts[ni_init][0]):
 				writeCaDNAno(j, nts, ntCs, colors, colorCs, loops, p, suffix="_pre")
 				if p.debug: print()
 			else:
@@ -1481,7 +1481,7 @@ def fixFull(nts, ntCs, colors, colorCs, shift_count, ni_init, dir_3p, p, j, loop
 
 		### write caDNAno after shift, then exit
 		if shift_count == p.nshift:
-			if dir_3p == 1 - 2*(nts[ni_init][0]//2):
+			if dir_3p == getDir3pScaf(nts[ni_init][0]):
 				writeCaDNAno(j, nts, ntCs, colors, colorCs, loops, p, suffix="_post"); print()
 			else:
 				writeCaDNAno(j, ntCs, nts, colorCs, colors, loops, p, suffix="_post"); print()
