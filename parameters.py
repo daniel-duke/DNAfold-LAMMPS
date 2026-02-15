@@ -8,14 +8,15 @@ class parameters:
 	def __init__(self, params):
 
 		### set parameters
-		self.nstep = params['nstep']
 		self.nstep_relax = params['nstep_relax']
+		self.nstep_fold = params['nstep_fold']
+		self.nstep_hold = params['nstep_hold']
 		self.dump_every = params['dump_every']
 		self.dt = params['dt']
 		self.dbox = params['dbox']
+		self.T_relax = params['T_relax']
 		self.T_init = params['T_init']
 		self.T_final = params['T_final']
-		self.T_relax = params['T_relax']
 		self.ncopy_stap = params['ncopy_stap']
 		self.circularScaf = params['circularScaf']
 		self.scaf_shift = params['scaf_shift']
@@ -106,12 +107,6 @@ class parameters:
 			self.nlevel_U = 1
 			self.paramFlag = True
 
-		### check relaxation compatibility with start bound
-		if self.startBound and self.nstep_relax > 0:
-			print("Flag: Relaxation can cause errors when starting bound, removing relaxation stage.")
-			self.nstep_relax = 0
-			self.paramFlag = True
-
 		### for nice output
 		if self.paramFlag:
 			print("")
@@ -122,8 +117,9 @@ class parameters:
 		with open(paramsFile, 'w') as f:
 
 			f.write("## Parameters\n")
-			f.write(f"nstep             {self.nstep:0.0f}\n")
 			f.write(f"nstep_relax       {self.nstep_relax:0.0f}\n")
+			f.write(f"nstep_fold        {self.nstep_fold:0.0f}\n")
+			f.write(f"nstep_hold        {self.nstep_hold:0.0f}\n")
 			f.write(f"dump_every        {self.dump_every:0.0f}\n")
 			f.write(f"dt [ns]           {self.dt}\n")
 			f.write(f"dbox [nm]         {self.dbox:0.2f}\n")
@@ -164,6 +160,6 @@ class parameters:
 			
 			f.write("\n## Random Seeds\n")
 			f.write(f"rseeds            {ars.compressArr(rseeds)}\n")
-			f.write(f"rseeds_seq        {ars.compressArr(rseeds_seq)}")
+			f.write(f"rseeds_seq        {ars.compressArr(rseeds_seq)}\n")
 
 

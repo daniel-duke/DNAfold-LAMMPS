@@ -233,7 +233,7 @@ def plotCrystallinity(S_allSim, used_every):
 	ranks = [ sorted(S_allSim[:,-1]).index(x) + 1 for x in S_allSim[:,-1] ]
 
 	### configure plot
-	ars.magicPlot()
+	ars.magicPlot(pubReady=True)
 	plt.figure("Crystallinity")
 	plt.ylim(0,0.8)
 	plt.xlabel("Time [$s$]")

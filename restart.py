@@ -3,6 +3,7 @@ import utils
 import numpy as np
 import argparse
 import random
+import re
 import os
 import sys
 
@@ -145,17 +146,47 @@ def editInput(lammpsFile, nstep, astapFile):
 		### remove scaffold relaxation
 		elif content_in[i].startswith("## Relaxation"):
 			content_out.pop()
-			i += 8
+			i += 7
+
+		### modify dumps to append to older files
+		if content_in[i].startswith("dump"):
+
+			### angles
+			if content_in[i].split()[0] == "dump" and content_in[i].split()[1] == "A":
+				if not content_in[i+1].startswith("dump_modify"):
+					content_out.append("dump_modify     A append yes\n")
+
+			### bonds
+			if content_in[i].split()[0] == "dump" and content_in[i].split()[1] == "B":
+				if not content_in[i+1].startswith("dump_modify"):
+					content_out.append("dump_modify     B append yes\n")
+
+			### hybridization status and trajectory
+			if content_in[i].startswith("dump_modify"):
+				if content_in[i].endswith("id"):
+					content_in[i] = content_in[i] + " append yes"
 
 		### run a single step before dumps
 		elif content_in[i].startswith("## Output"):
 			if not content_in[i+1].startswith("run"):
 				content_out.append("run             1\n")
 
+		### adjust thermostat
+		elif content_in[i].startswith("fix"):
+			if content_in[i].split()[1] == "tstat":
+				line = content_out.pop()
+				line = re.sub(r'(langevin\s+)\S+(\s+)\S+', rf'\g<1>{T}\g<2>{T}', line)
+				content_out.append(line)
+
 		### adjust run time
 		elif content_in[i].startswith("timestep"):
 			content_out.append(f"run             {int(nstep-1)}\n")
 			i += 1
+
+		### remove scaffold relaxation
+		elif content_in[i].startswith("## Hold"):
+			content_out.pop()
+			i += 3
 
 		### next line
 		i += 1

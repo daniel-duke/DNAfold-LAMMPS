@@ -137,7 +137,7 @@ def submain(simFold, datFileName, bondsFileName, strands, sizes, bonds_backbone,
 
 	### read bonds dump
 	bondsFile = simFold + bondsFileName
-	bonds = ars.readDump(bondsFile, nstep_skip, coarse_time, nstep_max=nstep_max, isInt=True)
+	bonds = ars.readDump(bondsFile, nstep_skip, coarse_time, nstep_max=nstep_max)
 
 	### hybridization analysis
 	hyb_status = calcHybStatus(bonds, dbox, n_scaf, sizes, complements, btypes_hyb)
@@ -302,8 +302,8 @@ def calcHybStatus(bonds, dbox, n_scaf, sizes, complements, btypes_hyb):
 		for j in range(nbond):
 			btype = bonds[i][j,1]
 			if btype in btypes_hyb[:,0]:
-				atom1 = bonds[i][j,2]
-				atom2 = bonds[i][j,3]
+				atom1 = int(bonds[i][j,2])
+				atom2 = int(bonds[i][j,3])
 				for bi in range(len(btypes_hyb)):
 					if btype == btypes_hyb[bi,0]:
 						energy = btypes_hyb[bi,1]

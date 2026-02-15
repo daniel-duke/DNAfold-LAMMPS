@@ -24,6 +24,7 @@ import os
 # add cpu thermo output
 # distinguish comm cutoff from pair cutoff
 # change bead mass to attograms, adjust time step accordingly
+# multiple staple copies
 
 
 ################################################################################
@@ -38,7 +39,7 @@ def main():
 	if useDanielFiles:
 
 		### design
-		desID = "2HBx4"				# design identification, used to find caDNAno file, also to determine output folder
+		desID = "16HB2x2x2"			# design identification, used to find caDNAno file, also to determine output folder
 		rstapTag = None				# tag for reserved staples file (None for not reserving staples)
 		confTag = None				# if starting bound, tag for oxDNA configuration file (None for caDNAno positions)
 		rseed = 1					# random seed, used for initializing staple positions and LAMMPS thermostat
@@ -48,13 +49,14 @@ def main():
 		simType = "experiment"		# prepended to desID to get name of output folder within standard location
 		simTag = ""					# appended to desID to get name of output folder
 		simIndex = 1				# index of first simulation folder, increases by 1 for each additional simulation
-		nsim = 1					# number of simulations, starting with given random seed and incrementing by 1 for each simulation
+		nsim = 10					# number of simulations, starting with given random seed and incrementing by 1 for each simulation
 
 		### parameters
-		nstep			= 1E7		# steps		- number of production steps
-		nstep_relax		= 1E5		# steps		- number of relaxation steps
-		dump_every		= 1E4		# steps		- number of steps between positions dumps
-		dbox			= 40		# nm		- periodic boundary diameter
+		nstep_relax		= 1E6		# steps		- number of relaxation steps (relax to init temperature)
+		nstep_fold		= 1E8		# steps		- number of folding steps (init to final temperature)
+		nstep_hold		= 0			# steps		- number of folding steps (stay at final temperature)
+		dump_every		= 1E5		# steps		- number of steps between positions dumps
+		dbox			= 60		# nm		- periodic boundary diameter
 		T_init			= 25		# C			- initial temperature
 		T_final			= 25		# C			- final temperature
 		ncopy_stap		= 1 		# int		- number of copies for each staple
@@ -62,9 +64,9 @@ def main():
 		scaf_shift		= 0			# int		- if linear scaffold, bead shift for cut location (3' end chasing 5' end)
 		forceBind		= False		# bool		- whether to force hybridization (not applied if >1 staple copies)
 		startBound		= False		# bool		- whether to start at caDNAno positions
-		seqDepHyb		= False		# bool		- whether to use sequence dependent hybridization energies
+		seqDepHyb		= True		# bool		- whether to use sequence dependent hybridization energies
 		misbinding		= False		# bool		- whether to include misbinding (only scaf-stap currently)
-		nlevel_U		= 1			# int		- number of hybridization energy levels (bond types)
+		nlevel_U		= 6			# int		- number of hybridization energy levels (bond types)
 		npoint_T		= 1			# int		- number of points for hybridization energy vs temperature line (for each bead pair)
 
 		### get input files
@@ -73,7 +75,7 @@ def main():
 		oxFiles = utilsLocal.getOxFiles(desID, confTag) if confTag is not None else None
 
 		### set parameters
-		cadFile, rstapFile, oxFiles, p = readInput(None, cadFile, rstapFile, oxFiles, nstep, nstep_relax, dump_every, dbox, T_init, T_final, ncopy_stap, circularScaf, scaf_shift, forceBind, startBound, seqDepHyb, misbinding, nlevel_U, npoint_T)
+		cadFile, rstapFile, oxFiles, p = readInput(None, cadFile, rstapFile, oxFiles, nstep_relax, nstep_fold, nstep_hold, dump_every, dbox, T_init, T_final, ncopy_stap, circularScaf, scaf_shift, forceBind, startBound, seqDepHyb, misbinding, nlevel_U, npoint_T)
 
 		### set random seeds
 		rseeds = np.arange(rseed,rseed+nsim)
@@ -156,7 +158,7 @@ def main():
 		composeGeoVis(outSimFold, strands, backbone_neighbors, r, p)
 
 		### write lammps input file
-		writeInput(outSimFold, complements, is_half_bead, nhyb, nangle, p)
+		writeInput(outSimFold, strands, complements, is_half_bead, nhyb, nangle, p)
 
 	### reminder of any flags
 	if p.paramFlag:
@@ -168,7 +170,7 @@ def main():
 ### File Handlers
 
 ### read input file
-def readInput(inFile=None, cadFile=None, rstapFile=None, oxFiles=None, nstep=None, nstep_relax=1E5, dump_every=1E4, dbox=None, T_init=25, T_final=25, ncopy_stap=1, circularScaf=True, scaf_shift=0, forceBind=False, startBound=False, seqDepHyb=False, misbinding=False, nlevel_U=1, npoint_T=1):
+def readInput(inFile=None, cadFile=None, rstapFile=None, oxFiles=None, nstep_relax=1E6, nstep_fold=None, nstep_hold=0, dump_every=1E4, dbox=None, T_init=25, T_final=25, ncopy_stap=1, circularScaf=True, scaf_shift=0, forceBind=False, startBound=False, seqDepHyb=False, misbinding=False, nlevel_U=1, npoint_T=1):
 
 	### set oxDNA files
 	topFile = oxFiles[0] if oxFiles is not None else None
@@ -183,14 +185,15 @@ def readInput(inFile=None, cadFile=None, rstapFile=None, oxFiles=None, nstep=Non
 		'rstapFile':		rstapFile,		# str			- name of reserved staples file
 		'topFile':			topFile,		# str			- name of topology file
 		'confFile':			confFile,		# str			- name of configuration file
-		'nstep': 			nstep,			# steps			- number of production steps (required)
-		'nstep_relax': 		nstep_relax,	# steps			- number of relaxation steps
+		'nstep_relax': 		nstep_relax,	# steps			- number of relaxation steps (relax to init temperature)
+		'nstep_fold': 		nstep_fold,		# steps			- number of folding steps (init to final temperature)
+		'nstep_hold': 		nstep_hold,		# steps			- number of holding steps (stay at final temperature)
 		'dump_every': 		dump_every,		# steps			- number of steps between positions dumps
 		'dt': 				0.01,			# ns			- integration time step
 		'dbox': 			dbox,			# nm			- periodic boundary diameter (required)
-		'T_init':			T_init,			# C				- initial temperature
-		'T_final':			T_final,		# C 			- final temperature
-		'T_relax':			200,			# C				- temperature for relaxation (if starting bound, automatically set to initial temperature)
+		'T_relax':			200,			# C				- relaxation temperature (if starting bound, automatically set to initial temperature)
+		'T_init':			T_init,			# C				- initial temperature (begining of folding stage)
+		'T_final':			T_final,		# C 			- final temperature (end of folding stage)
 		'ncopy_stap': 		ncopy_stap,		# int			- number of copies for each staple
 		'circularScaf':		circularScaf,	# bool			- whether the scaffold is circular
 		'scaf_shift':		scaf_shift,		# int			- if linear scaffold, bead shift for cut location (3' end chasing 5' end)
@@ -221,14 +224,15 @@ def readInput(inFile=None, cadFile=None, rstapFile=None, oxFiles=None, nstep=Non
 		'rstapFile':		str,
 		'topFile':			str,
 		'confFile':			str,
-		'nstep':			lambda x: int(float(x)),
 		'nstep_relax':		lambda x: int(float(x)),
+		'nstep_fold':		lambda x: int(float(x)),
+		'nstep_hold':		lambda x: int(float(x)),
 		'dump_every':		lambda x: int(float(x)),
 		'dt':				float,
 		'dbox':				float,
+		'T_relax':			float,
 		'T_init':			float,
 		'T_final':			float,
-		'T_relax':			float,
 		'ncopy_stap':		int,
 		'circularScaf':		lambda x: x.lower() == 'true',
 		'scaf_shift':		int,
@@ -352,10 +356,7 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_half_bea
 
 	### initailize positions
 	if p.startBound:
-		stap_offset = 0.01
-		if sum(is_half_bead>0) > 0:
-			print("Error: Cannot start bound with half beads.")
-			sys.exit()
+		stap_offset = 0.1
 		if oxFiles is not None:
 			r = utils.initPositionsOxDNA(cadFile, oxFiles[0], oxFiles[1])[0]
 		else:
@@ -375,15 +376,13 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_half_bea
 	bonds = np.zeros((0,3),dtype=int)
 	angles = np.zeros((0,4),dtype=int)
 
-	### adjust size for whole beads
-	size[is_half_bead==0] = 2
-
 	### adjustments for staples
 	for ci in range(p.ncopy_stap):
 		for obi in range(p.n_scaf,p.n_ori):
 			rbi = obi + ci*p.n_stap
 			molecules[rbi] = strands[obi] + ci*(p.nstrand-1) + 1
 			types[rbi] = 2
+			size[rbi] = is_half_bead[obi]
 			if is_reserved_strand[strands[obi]] and not (p.startBound or p.forceBind):
 				types[rbi] = 3
 				r[rbi] = [0,0,0]
@@ -426,12 +425,19 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_half_bea
 				hyb_status[comp] += min_size
 
 	### half bonds
-	for bi in range(p.nbead):
-		if len(complements[bi]) > 2 and hyb_status[bi] == 2:
+	for bi in range(p.n_scaf):
+		if len(complements[bi]) == 2 and hyb_status[bi] == 2:
 			type = p.nlevel_U + 3
 			atom1 = complements[bi][0] + 1
 			atom2 = complements[bi][1] + 1
 			bonds = np.append(bonds,[[type,atom1,atom2]],axis=0)
+	for ci in range(p.ncopy_stap):
+		for obi in range(p.n_scaf,p.n_ori):
+			if len(complements[obi]) == 2 and hyb_status[obi] == 2:
+				type = p.nlevel_U + 3
+				atom1 = complements[obi][0] + ci*p.n_stap + 1
+				atom2 = complements[obi][1] + ci*p.n_stap + 1
+				bonds = np.append(bonds,[[type,atom1,atom2]],axis=0)
 
 	### angles
 	nangle = 0
@@ -450,6 +456,10 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_half_bea
 						atom2 = bi + 1
 						atom3 = bi_3p + 1
 						angles = np.append(angles,[[type,atom1,atom2,atom3]],axis=0)
+
+	### pad crossover array
+	for ci in range(p.ncopy_stap-1):
+		is_crossover = np.hstack((is_crossover,np.zeros(p.n_stap)))
 
 	### compile extras
 	extras = np.column_stack((size,hyb_status,is_crossover))
@@ -503,16 +513,16 @@ def composeGeoVis(outSimFold, strands, backbone_neighbors, r, p):
 
 
 ### write input file for lammps
-def writeInput(outSimFold, complements, is_half_bead, nhyb, nangle, p):
+def writeInput(outSimFold, strands, complements, is_half_bead, nhyb, nangle, p):
 	print("Writing input file...")
 
 	### computational parameters
 	verlet_skin				= 2		# nm			- width of neighbor list skin (force cut to neigh cut)
 	neigh_every				= 10	# steps			- how often to consider updating neighbor list
 	bond_res 				= 0.1	# nm			- distance between tabular bond interpolation points
-	react_every_bondPre		= 1E1	# steps			- how often to check for new pre bonds
-	react_every_bondHalf	= 1E1	# steps			- how often to check for new half bonds
-	react_every_bondHyb		= 1E1	# steps			- how often to check for new hybridization bonds
+	react_every_bondPre		= 1E2	# steps			- how often to check for new pre bonds
+	react_every_bondHalf	= 1E2	# steps			- how often to check for new half bonds
+	react_every_bondHyb		= 1E2	# steps			- how often to check for new hybridization bonds
 	react_every_angleAct	= 1E2	# steps			- how often to check for new angles
 	react_every_angleLp		= 1E2	# steps			- how often to update angle stiffness
 	r12_cut_react_bondHyb	= 2		# nm			- cutoff radius for hybridization bonds
@@ -535,6 +545,7 @@ def writeInput(outSimFold, complements, is_half_bead, nhyb, nangle, p):
 	### adjust comm_cut for forced binding
 	if p.forceBind:
 		comm_cut = int(np.sqrt(3)*p.dbox+1)
+		r12_cut_react_bondHyb = comm_cut
 
 	### calculate hybridization levels
 	if p.nlevel_U > 1:
@@ -543,7 +554,7 @@ def writeInput(outSimFold, complements, is_half_bead, nhyb, nangle, p):
 		U_hyb_levels = [ p.U_hyb ]
 
 	### write hybridization parameters file
-	writeHybParams(outSimFold, complements, is_half_bead, U_hyb_levels, p)
+	writeHybParams(outSimFold, strands, complements, is_half_bead, U_hyb_levels, p)
 
 	### write hybridization bond table
 	names_hybBond, npoint_hybBond = writeHybBonds(outSimFold, U_hyb_levels, F_forceBind, comm_cut, U_barrier_comm, bond_res, p)
@@ -558,28 +569,28 @@ def writeInput(outSimFold, complements, is_half_bead, nhyb, nangle, p):
 		### header
 		f.write(
 			"\n#------ Begin Input ------#\n"
-			"# Written by dnafold_lmp.py\n\n")
+			"# Written by dnafold_lmp.py\n")
 
 		### initialize environment
 		f.write(
-			"## Environment\n"
+			"\n## Environment\n"
 			"units           nano\n"
 			"dimension       3\n"
 			"boundary        p p p\n"
-			"atom_style      molecular\n\n")
+			"atom_style      molecular\n")
 
 		### read geometry data
 		f.write(
-			"## Geometry\n"
+			"\n## Geometry\n"
 			"fix extras      all property/atom i_size i_hyb_status i_is_crossover\n"
 			"read_data       geometry.in fix extras NULL Extras &\n"
 			"                extra/bond/per/atom 10 &\n"
 			"                extra/angle/per/atom 10 &\n"
-			"                extra/special/per/atom 100\n\n")
+			"                extra/special/per/atom 100\n")
 
 		### neighbor list
 		f.write(
-			"## Parameters\n"
+			"\n## Parameters\n"
 		   f"neighbor        {verlet_skin:0.2f} bin\n"
 		   f"neigh_modify    every {int(neigh_every)}\n"
 		   f"pair_style      hybrid zero 0.0 lj/cut {r12_cut_WCA:0.2f}\n"
@@ -618,33 +629,44 @@ def writeInput(outSimFold, complements, is_half_bead, nhyb, nangle, p):
 
 		### temperature
 		if p.T_final == p.T_init: f.write(
-		   f"variable        T equal {p.T_init+273.15}\n\n")
+		   f"variable        T equal {p.T_init+273.15}\n")
 		else: f.write(
-		   f"variable        T equal ramp({p.T_init+273.15},{p.T_final+273.15})\n\n")
+		   f"variable        T equal ramp({p.T_init+273.15},{p.T_final+273.15})\n")
 
-		### relax everything
-		if p.nstep_relax > 0: f.write(
-			"## Relaxation\n"
+		### relax without reactions
+		if p.nstep_relax > 0 and not p.startBound: f.write(
+			"\n## Relaxation\n"
 		   f"fix             tstat mobile langevin {p.T_relax+273.15} {p.T_init+273.15} {1/gamma_t:0.4f} {p.rseed}\n"
-			"fix             move mobile nve\n"
+			"fix             move mobile nve/limit 0.1\n"
 		   f"timestep        {p.dt}\n"
 		   f"run             {int(p.nstep_relax)}\n"
-			"unfix           tstat\n"
-			"unfix           move\n"
-			"reset_timestep  0\n\n")
+		    "unfix           move\n"
+			"reset_timestep  0\n")
 
 		### reactions
 		f.write(
-			"## Reactions\n"
-		   f"fix             dna1 all dnafold/bond/pre {int(react_every_bondPre)} {r12_cut_react_bondPre:.2f} {btype_dummy_hyb} hyb_params.txt v_T\n"
+			"\n## Reactions\n")
+		if not p.forceBind: f.write(
+		   f"fix             dna1 all dnafold/bond/pre {int(react_every_bondPre)} {r12_cut_react_bondPre:.2f} {btype_dummy_hyb} hyb_params.txt v_T\n")
+		f.write(
 		   f"fix             dna2 all dnafold/bond/half {int(react_every_bondHalf)} {r12_cut_react_bondPre:.2f} {btype_dummy_hyb}\n"
 		   f"fix             dna3 all dnafold/bond/hyb {int(react_every_bondHyb)} {r12_cut_react_bondHyb:.2f} {btype_dummy_hyb} hyb_params.txt v_T\n"
 		   f"fix             dna4 scaf dnafold/angle/hyb {int(react_every_angleAct)} {dtheta_cut_react}\n"
-		   f"fix             dna5 scaf dnafold/angle/lp {int(react_every_angleLp)} {p.r12_eq:0.2f} lp_params.txt v_T\n\n")
+		   f"fix             dna5 scaf dnafold/angle/lp {int(react_every_angleLp)} {p.r12_eq:0.2f} lp_params.txt v_T\n")
 	
+		### relax with reactions
+		if p.nstep_relax > 0 and p.startBound: f.write(
+			"\n## Relaxation\n"
+		   f"fix             tstat mobile langevin {p.T_relax+273.15} {p.T_init+273.15} {1/gamma_t:0.4f} {p.rseed}\n"
+			"fix             move mobile nve/limit 0.1\n"
+		   f"timestep        {p.dt}\n"
+		   f"run             {int(p.nstep_relax)}\n"
+		    "unfix           move\n"
+			"reset_timestep  0\n")
+
 		### binding updates
 		f.write(
-			"## Updates\n"
+			"\n## Updates\n"
 			"compute         bond_energies all bond/local engpot\n"
 			"compute         angle_energies all angle/local eng\n"
 		   f"fix             bond_hist all ave/histo {int(p.dump_every)} 1 {int(p.dump_every)} {-U_hyb_levels[-1]*6.96:.2f} -1E-6 1 c_bond_energies mode vector\n"
@@ -655,38 +677,44 @@ def writeInput(outSimFold, complements, is_half_bead, nhyb, nangle, p):
 		   f"fix             print_hyb all print {int(p.dump_every)} &\n"
 			"                \"Timestep ${var_step}  |  ${hyb_count}/"
 						   f"{nhyb}" + " hybridizations  |  ${angle_count}/"
-						   f"{nangle}" + " angles activated\"\n\n")
+						   f"{nangle}" + " angles activated\"\n")
 
 		### debug output
 		if p.debug:
 			f.write(
-			"## Debugging\n"
-			"compute         DA1 all angle/local theta eng\n"
-			"compute         DA2 all property/local atype aatom1 aatom2 aatom3\n"
-		   f"dump            DA all local {int(p.dump_every)} dump_angles.dat index c_DA1[*] c_DA2[*]\n"
-			"dump_modify     DA append yes\n"
-		   f"dump            DH all custom {int(p.dump_every)} dump_hyb_status.dat id i_size i_hyb_status\n"
-			"dump_modify     DH sort id append yes\n\n")
+			"\n## Debugging\n"
+			"compute         A1 all angle/local theta eng\n"
+			"compute         A2 all property/local atype aatom1 aatom2 aatom3\n"
+		   f"dump            A all local {int(p.dump_every)} dump_angles.dat index c_A1[*] c_A2[*]\n"
+		   f"dump            H all custom {int(p.dump_every)} dump_hyb_status.dat id i_size i_hyb_status\n"
+			"dump_modify     H sort id append yes\n")
 
-		### production
+		### output
 		f.write(
-			"## Output\n"
+			"\n## Output\n"
 		   f"dump            T all custom {int(p.dump_every)} trajectory.dat id mol xs ys zs\n"
 			"dump_modify     T sort id append yes\n"
 			"compute         B1 all property/local btype batom1 batom2\n"
 			"compute         B2 all bond/local dist engpot\n"
 		   f"dump            B all local {int(p.dump_every)} dump_bonds.dat index c_B1[*] c_B2[*]\n"
-			"dump_modify     B append yes\n"
-		   f"restart         {int(p.dump_every/2)} restart_binary1.out restart_binary2.out\n\n")
+			"dump_modify     B append yes sort 5\n"
+		   f"restart         {int(p.dump_every/2)} restart_binary1.out restart_binary2.out\n")
 
-		### run the simulation
+		### fold stage
 		f.write(
-			"## Production\n"
+			"\n## Fold\n"
 		   f"fix             tstat mobile langevin {p.T_init+273.15} {p.T_final+273.15} {1/gamma_t:0.4f} {p.rseed}\n"
 			"fix             move mobile nve\n"
 		   f"timestep        {p.dt}\n"
-		   f"run             {int(p.nstep)}\n"
-			"write_data      restart_geometry.out\n\n")
+		   f"run             {int(p.nstep_fold)}\n"
+			"write_data      restart_geometry.out\n")
+
+		### hold stage
+		if p.nstep_hold > 0: f.write(
+			"\n## Hold\n"
+		   f"fix             tstat mobile langevin {p.T_final+273.15} {p.T_final+273.15} {1/gamma_t:0.4f} {p.rseed}\n"
+		   f"run             {int(p.nstep_hold)}\n"
+			"write_data      restart_geometry.out\n")
 
 
 ### write table for hybridization bond
@@ -705,8 +733,8 @@ def writeHybBonds(outSimFold, U_hyb_levels, F_forceBind, comm_cut, U_barrier_com
 
 			### header
 			f.write(f"hybL{i+1:{len_nlevel}.0f}\n")
-			f.write(f"N {npoint}\n\n")
-			f.write("# r U(r) F(r)\n")
+			f.write(f"N {npoint}\n")
+			f.write("\n# r U(r) F(r)\n")
 			
 			### loop over points
 			for j in range(npoint):
@@ -733,7 +761,7 @@ def writeHybBonds(outSimFold, U_hyb_levels, F_forceBind, comm_cut, U_barrier_com
 
 
 ### write hybridization parameters file
-def writeHybParams(outSimFold, complements, is_half_bead, U_hyb_levels, p):
+def writeHybParams(outSimFold, strands, complements, is_half_bead, U_hyb_levels, p):
 	hybFile = outSimFold + "hyb_params.txt"
 
 	### set sequences
@@ -745,7 +773,7 @@ def writeHybParams(outSimFold, complements, is_half_bead, U_hyb_levels, p):
 	Ts = np.linspace(T_min,T_max,p.npoint_T)
 	U_all = np.zeros((p.nbead,p.nbead,p.npoint_T))
 	for ti in range(p.npoint_T):
-		U_all[:,:,ti] = calcInteractions(seqs, complements, is_half_bead, Ts[ti], p)
+		U_all[:,:,ti] = calcInteractions(seqs, strands, complements, is_half_bead, Ts[ti], p)
 
 	### count digits
 	len_natom = len(str(p.nbead))
@@ -1051,7 +1079,7 @@ def getSequences(complements, is_half_bead, p):
 
 	### check sequence source
 	if useM13 and nnt_scaf > 7249:
-		print("Warning: scaffold longer than m13 sequence, using random sequence instead.")
+		print("Warning: Scaffold longer than m13 sequence, using random sequence instead.")
 		useM13 = False
 
 	### selecting scaffold from viral sequence
@@ -1096,7 +1124,7 @@ def getSequences(complements, is_half_bead, p):
 			else:
 				seq_rand = ''.join(p.rng_seq.choice(bases, p.nnt_bead//2))
 				seq_comp = getComplement(seqs[bi_comp])
-				if is_half_bead[comp] == 1:
+				if is_half_bead[bi_comp] == 1:
 					seqs[bi] = seq_rand + seq_comp
 				else:
 					seqs[bi] = seq_comp + seq_rand
@@ -1117,7 +1145,7 @@ def getSequences(complements, is_half_bead, p):
 
 
 ### calcualte and process interaction energies from Santa Lucia parameters
-def calcInteractions(seqs, complements, is_half_bead, T, p):
+def calcInteractions(seqs, strands, complements, is_half_bead, T, p):
 	print("Calculating interaction energies...")
 
 	### determine whether to import scipy
@@ -1165,18 +1193,24 @@ def calcInteractions(seqs, complements, is_half_bead, T, p):
 					U = estimateUhyb(deltaG, p.r12_cut_hyb, T, fsolve)
 					if U >= p.U_mis_min:
 						U_all[i,j] = U
-					elif j in complements[i] and T == T_min:
-						print("Warning: Calculated hybridization energy between complements at lowest tempearture is below the minimum energy level.")
+					elif U >= p.U_hyb_min and j in complements[i] and T == T_min:
+						print(f"Warning: Calculated hybridization energy ({U:.2f}) between complements at lowest tempearture is below the minimum energy level ({p.U_hyb_min:.2f}), setting to minimum energy.")
+						U_all[i,j] = p.U_hyb_min
 
 			### only complements
 			else:
 				for j in complements[i]:
-					deltaG = calcDeltaGcomp(seqs[i], seqs[j], modelDNA, structure_energy)
+
+					### calc energy
+					deltaG = calcDeltaGcomp(i, j, seqs, strands, is_half_bead, modelDNA, structure_energy, p)
 					U = estimateUhyb(deltaG, p.r12_cut_hyb, T, fsolve)
-					if U >= p.U_mis_min:
+
+					### assign energy
+					if U >= p.U_hyb_min:
 						U_all[i,j] = U
 					elif T == T_min:
-						print("Warning: Calculated hybridization energy between complements at lowest tempearture is below the minimum energy level.")
+						print(f"Warning: Calculated hybridization energy ({U:.2f}) between complements at lowest tempearture is below the minimum energy level ({p.U_hyb_min:.2f}), setting to minimum energy.")
+						U_all[i,j] = p.U_hyb_min
 
 		### uniform energies, only complements
 		else:
@@ -1219,15 +1253,115 @@ def estimateUhyb(deltaG, r12_cut, T, fsolve):
 	return U_opt
 
 
-### get complimentary sequence
-def getComplement(seq0):
-	comp = {'A': 'T', 'T': 'A', 'C': 'G', 'G': 'C'}
-	return ''.join(comp[b] for b in reversed(seq0))
-
-
 ### calculate binding free energy from Santa Lucia parameters
-def calcDeltaGcomp(seq1, seq2, model, structure_energy):
-	deltaG = structure_energy(strands=[seq1,seq2], model=model, structure='((((((((+))))))))')
+def calcDeltaGcomp(i, j, seqs, strands, is_half_bead, model, structure_energy, p):
+	seq1 = seqs[i]
+	seq2 = seqs[j]
+
+	### get core structure
+	if is_half_bead[i] == 0 and is_half_bead[j] == 0:
+		stct1 = '(((((((('
+		stct2 = '))))))))'
+	elif is_half_bead[i] == 0 and is_half_bead[j] == 1:
+		stct1 = '....(((('
+		stct2 = '))))'
+	elif is_half_bead[i] == 0 and is_half_bead[j] == 2:
+		stct1 = '((((....'
+		stct2 = '))))'
+	elif is_half_bead[i] == 1 and is_half_bead[j] == 0:
+		stct1 = '(((('
+		stct2 = '....))))'
+	elif is_half_bead[i] == 2 and is_half_bead[j] == 0:
+		stct1 = '(((('
+		stct2 = '))))....'
+	else:
+		stct1 = '(((('
+		stct2 = '))))'
+
+	### get clamp sequences
+	if not is_half_bead[i] == 2 and i-1 > -1 and strands[i-1] == strands[i]:
+		if not is_half_bead[i-1]:
+			seq1_5p = seqs[i-1][4:]
+		else:
+			seq1_5p = seqs[i-1]
+	else:
+		seq1_5p = ''
+	if not is_half_bead[i] == 1 and i+1 < p.nbead and strands[i+1] == strands[i]:
+		if not is_half_bead[i+1]:
+			seq1_3p = seqs[i+1][:4]
+		else:
+			seq1_3p = seqs[i+1]
+	else:
+		seq1_3p = ''
+	if not is_half_bead[j] == 2 and j-1 > -1 and strands[j-1] == strands[j]:
+		if not is_half_bead[j-1]:
+			seq2_5p = seqs[j-1][4:]
+		else:
+			seq2_5p = seqs[j-1]
+	else:
+		seq2_5p = ''
+	if not is_half_bead[j] == 1 and j+1 < p.nbead and strands[j+1] == strands[j]:
+		if not is_half_bead[j+1]:
+			seq2_3p = seqs[j+1][:4]
+		else:
+			seq2_3p = seqs[j+1]
+	else:
+		seq2_3p = ''
+
+	### initialize clamp structures
+	stct1_5p = ''
+	stct1_3p = ''
+	stct2_5p = ''
+	stct2_3p = ''
+
+	### add clamps
+	if len(seq1_5p):
+		if seq2_3p is not None and areComplements(seq1_5p, seq2_3p):
+			stct1_5p = '(((('
+		else:
+			stct1_5p = '....'
+	if len(seq1_3p):
+		if seq2_5p is not None and areComplements(seq2_5p, seq1_3p):
+			stct1_3p = '(((('
+		else:
+			stct1_3p = '....'
+	if len(seq2_5p):
+		if seq1_3p is not None and areComplements(seq2_5p, seq1_3p):
+			stct2_5p = '))))'
+		else:
+			stct2_5p = '....'
+	if len(seq2_3p):
+		if seq1_5p is not None and areComplements(seq1_5p, seq2_3p):
+			stct2_3p = '))))'
+		else:
+			stct2_3p = '....'
+
+	### clamps only
+	if areComplements(seq1_5p, seq2_3p) or areComplements(seq2_5p, seq1_3p):
+		seq1_go = seq1_5p + seq1_3p
+		seq2_go = seq2_5p + seq2_3p
+		stct_go = stct1_5p + stct1_3p + '+' + stct2_5p + stct2_3p 
+		deltaG_clampsOnly = structure_energy(strands=[seq1_go,seq2_go], model=model, structure=stct_go)
+	else:
+		deltaG_clampsOnly = 0
+
+	### all
+	seq1_go = seq1_5p + seq1 + seq1_3p
+	seq2_go = seq2_5p + seq2 + seq2_3p
+	stct_go = stct1_5p + stct1 + stct1_3p + '+' + stct2_5p + stct2 + stct2_3p 
+	deltaG_all = structure_energy(strands=[seq1_go,seq2_go], model=model, structure=stct_go)
+
+	### calculare core contribution
+	deltaG = deltaG_all - deltaG_clampsOnly
+
+	### verify agains core free energy
+	structure = stct1 + '+' + stct2
+	deltaG_core = structure_energy(strands=[seq1,seq2], model=model, structure=structure)
+	if deltaG_core < deltaG:
+		print("Warning: Core free energy lower (stronger) than clamped free energy, using core free energy.")
+		deltaG = deltaG_core
+
+	### result
 	return deltaG
 
 
@@ -1236,6 +1370,19 @@ def calcDeltaGmis(seq1, seq2, model, mfe):
 	mfe_structures = mfe(strands=[seq1,seq2], model=model)
 	if len(mfe_structures) == 0: return 0
 	return mfe_structures[0].energy
+
+
+### get complimentary sequence
+def getComplement(seq0):
+	comp = {'A': 'T', 'T': 'A', 'C': 'G', 'G': 'C'}
+	return ''.join(comp[b] for b in reversed(seq0))
+
+
+### check if sequences are complementary
+def areComplements(seq1, seq2):
+	if len(seq1) == 0 or len(seq1) == 1:
+		return False
+	return seq2 == getComplement(seq1)
 
 
 ### see "hyb_energy_trend.py"
@@ -1253,6 +1400,12 @@ def buildDNAfoldModel(cadFile, p):
 
 	### parse the caDNAno file
 	scaffold, staples, fiveP_end_scaf, fiveP_ends_stap, loops, nnt_scaf, nnt_stap = parseCaDNAno(cadFile)
+
+	### check loops
+	if p.startBound:
+		if any([l[2] for l in loops]):
+			print("Error: Cannot start bound with loop.\n")
+			sys.exit()
 
 	### initial calculations
 	print("Building DNAfold model...")
@@ -1274,6 +1427,7 @@ def buildDNAfoldModel(cadFile, p):
 	vstrand = scaffold[ni][0]
 	vstrand_prev = vstrand
 	bi_prev = bi_curr
+	ni_prev = ni
 
 	### create bead
 	strands.append(0)
@@ -1303,7 +1457,8 @@ def buildDNAfoldModel(cadFile, p):
 
 			### error for illegal loop
 			if nnt_loop_curr != 0:
-				print("Error: Multiple loops found in")
+				print("Error: Multiple loops found in single bead.\n")
+				sys.exit()
 
 			### coarsen loop
 			nnt_loop = loops[ni][2]
@@ -1333,12 +1488,12 @@ def buildDNAfoldModel(cadFile, p):
 		if isFeatureLegal(ni, -dir_3p, p.nnt_bead):
 			bi_curr += 1 + n_loop_curr
 			n_loop_curr = 0
-		elif vstrand != vstrand_prev:
+		elif vstrand != vstrand_prev or abs(ni-ni_prev) != 1:
 			if isFeatureLegal(ni, -dir_3p, p.nnt_bead//2):
 				bi_curr += 1 + n_loop_curr
 				n_loop_curr = 0
 			else:
-				print("Error: Illegal scaffold crossover.")
+				print(f"Error: Scaffold feature not located at multiple-of-4 position (vstrand {vstrand}).\n")
 				sys.exit()
 
 		### update scaffold array with bead index for current nucleotide
@@ -1355,11 +1510,14 @@ def buildDNAfoldModel(cadFile, p):
 			is_crossover.append(False)
 
 			### identify half beads
+			dir_3p_prev = getDir3pScaf(scaffold[ni_prev][0])
+			if not isFeatureLegal(ni_prev, dir_3p_prev, p.nnt_bead):
+				is_half_bead[-2] = 1
 			if not isFeatureLegal(ni, -dir_3p, p.nnt_bead):
 				is_half_bead[-1] = 2
-				is_half_bead[-2] = 1
 
 		### udpate trackers
+		ni_prev = ni
 		bi_prev = bi_curr
 		vstrand_prev = vstrand
 
@@ -1390,6 +1548,7 @@ def buildDNAfoldModel(cadFile, p):
 		vstrand = staples[ni][0]
 		vstrand_prev = vstrand
 		bi_prev = bi_curr
+		ni_prev = ni
 
 		### create bead
 		strands.append(sti+1)
@@ -1464,12 +1623,12 @@ def buildDNAfoldModel(cadFile, p):
 			if isFeatureLegal(ni, -dir_3p, p.nnt_bead):
 				bi_curr += 1
 				newBead = True
-			elif vstrand != vstrand_prev:
+			elif vstrand != vstrand_prev or abs(ni-ni_prev) != 1:
 				if isFeatureLegal(ni, -dir_3p, p.nnt_bead//2):
 					bi_curr += 1
 					newBead = True
 				else:
-					print("Error: Illegal staple crossover.")
+					print(f"Error: Staple feature not located at multiple-of-4 position (vstrand {vstrand}).\n")
 					sys.exit()
 
 			### look for new bead
@@ -1483,9 +1642,11 @@ def buildDNAfoldModel(cadFile, p):
 				is_crossover.append(False)
 
 				### identify half beads
+				dir_3p_prev = getDir3pStap(staples[ni_prev][0])
+				if not isFeatureLegal(ni_prev, dir_3p_prev, p.nnt_bead):
+					is_half_bead[-2] = 1
 				if not isFeatureLegal(ni, -dir_3p, p.nnt_bead):
 					is_half_bead[-1] = 2
-					is_half_bead[-2] = 1
 
 				### identify paired beads
 				if scaffold[ni][2] != -1 or scaffold[ni][4] != -1:
@@ -1497,6 +1658,7 @@ def buildDNAfoldModel(cadFile, p):
 					complements[bi_curr].append(scaffold[ni][6])
 
 			### update trackers
+			ni_prev = ni
 			bi_prev = bi_curr
 			vstrand_prev = vstrand
 
@@ -1518,7 +1680,7 @@ def buildDNAfoldModel(cadFile, p):
 
 	### backbone bonds
 	backbone_neighbors = -np.ones((p.nbead,2),dtype=int)
-	for bi in range(1,p.nbead):
+	for bi in range(1,p.n_ori):
 		if strands[bi] == strands[bi-1]:
 			backbone_neighbors[bi][0] = bi-1
 			backbone_neighbors[bi-1][1] = bi
@@ -1529,7 +1691,7 @@ def buildDNAfoldModel(cadFile, p):
 		backbone_neighbors[p.n_scaf-1][1] = 0
 
 	### add complements to scaffold beads
-	for bi in range(p.n_scaf,p.nbead):
+	for bi in range(p.n_scaf,p.n_ori):
 		for comp in complements[bi]:
 			complements[comp].append(bi)
 
@@ -1634,7 +1796,7 @@ def parseCaDNAno(cadFile):
 	if fiveP_end_scaf is None:
 		print("Error: Scaffold 5' end not found.\n")
 		sys.exit()
-	
+
 	### result
 	print(f"Found {nnt_scaf} scaffold nucleotides and {nnt_stap} staple nucleotides.")
 	return scaffold, staples, fiveP_end_scaf, fiveP_ends_stap, loops, nnt_scaf, nnt_stap

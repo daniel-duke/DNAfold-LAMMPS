@@ -28,6 +28,7 @@ def main():
 	parser.add_argument('--rstapFile',		type=str, 	default=None,	help='if reserving staples, name of reserved staples file')
 	parser.add_argument('--circularScaf',	type=int,	default=True,	help='whether to add backbone bond between scaffold ends')
 	parser.add_argument('--scaf_shift',		type=int,	default=0,		help='if linear scaffold, bead shift for cut location (3\' end chasing 5\' end)')
+	parser.add_argument('--half_split',		type=float,	default=0,		help='if using caDNAno positions, split distance (in bead units) between half beads')
 	parser.add_argument('--hideStap',		type=int,	default=False,	help='whether to hide all staples from view, only showing scaffold')
 	parser.add_argument('--win_render',		type=str,	default=None,	help='what window to render (none, front, side_ortho, side_perspec, corner)')
 	
@@ -39,6 +40,7 @@ def main():
 	rstapFile = args.rstapFile
 	circularScaf = args.circularScaf
 	scaf_shift = args.scaf_shift
+	half_split = args.half_split
 	hideStap = args.hideStap
 	win_render = args.win_render
 
@@ -66,7 +68,7 @@ def main():
 
 	### get positions
 	if position_src == 'cadnano':
-		r, strands = utils.initPositionsCaDNAno(cadFile, scaf_shift)
+		r, strands = utils.initPositionsCaDNAno(cadFile, scaf_shift, half_split)
 	if position_src == 'oxdna':
 		r, strands = utils.initPositionsOxDNA(cadFile, topFile, confFile, scaf_shift)
 

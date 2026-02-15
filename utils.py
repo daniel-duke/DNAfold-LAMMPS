@@ -394,12 +394,13 @@ def calcRMSD(points, r_ideal):
 
 
 ### initialize positions according to caDNAno positions
-def initPositionsCaDNAno(cadFile, scaf_shift=0):
+def initPositionsCaDNAno(cadFile, scaf_shift=0, half_split=0):
 	print("Initializing positions from caDNAno...")
 
 	### parse caDNAno file
-	strands, _, row_index, col_index, dep_index, is_half_bead = buildDNAfoldModel(cadFile)
+	strands, _, vstrands, row_index, col_index, dep_index, is_half_bead = buildDNAfoldModel(cadFile)
 	strands = np.array(strands)+1
+	n_scaf = sum(strands==1)
 	n_ori = len(strands)
 
 	### set positions
@@ -415,11 +416,16 @@ def initPositionsCaDNAno(cadFile, scaf_shift=0):
 		r[bi,1] = (row_index[bi]-row_middle)*2.4
 		r[bi,2] = (dep_index[bi]-dep_middle)*2.72
 
-		### offset half beads by half a bead spacing
-		if is_half_bead[bi] == 1:
-			r[bi,2] += 0.5*2.72
-		elif is_half_bead[bi] == 2:
-			r[bi,2] -= 0.5*2.72
+		### shift half beads away from bead center
+		if half_split:
+			if bi < n_scaf:
+				dir_3p = getDir3pScaf(vstrands[bi])
+			else:
+				dir_3p = getDir3pStap(vstrands[bi])
+			if is_half_bead[bi] == 1:
+				r[bi,2] -= dir_3p*half_split/2*2.72
+			if is_half_bead[bi] == 2:
+				r[bi,2] += dir_3p*half_split/2*2.72
 
 	### center about scaffold
 	n_scaf = sum(strands==1)
@@ -435,14 +441,24 @@ def initPositionsCaDNAno(cadFile, scaf_shift=0):
 ### initialize positions according to oxdna configuration file
 def initPositionsOxDNA(cadFile, topFile, confFile, scaf_shift=0):
 	print("Initializing positions from oxDNA...")
+
+	### parameters
 	nnt_bead = 8
+	nnt_bead_half = 4
 
 	### parse caDNAno file
-	strands, complements = buildDNAfoldModel(cadFile)[:2]
+	strands, complements, _, _, _, _, is_half_bead = buildDNAfoldModel(cadFile)
 	strands = np.array(strands)+1
-	complements = np.array(complements)+1
 	n_scaf = sum(strands==1)
 	n_ori = len(strands)
+
+	### compute per-bead nucleotide counts
+	nnt_per_bead = np.where(is_half_bead > 0, nnt_bead_half, nnt_bead)
+
+	### compute cumulative nucleotide offsets for scaffold
+	nnt_offset_scaf = np.zeros(n_scaf+1, dtype=int)
+	for bi in range(n_scaf):
+		nnt_offset_scaf[bi+1] = nnt_offset_scaf[bi] + nnt_per_bead[bi]
 
 	### analyze topology
 	base_strands, nba_total = readTop(topFile)
@@ -456,47 +472,139 @@ def initPositionsOxDNA(cadFile, topFile, confFile, scaf_shift=0):
 	### read configuration
 	coms, a1s, dbox3 = readConf(confFile, nba_total)
 
+	### verify scaffold nucleotide count
+	nnt_scaf_expected = sum(nnt_per_bead[:n_scaf])
+	if nnt_scaf_expected != nba_scaf:
+		print(f"Warning: Scaffold nucleotide count mismatch: DNAfold expects {nnt_scaf_expected}, oxDNA has {nba_scaf}.")
+
 	### get oxDNA scaffold positions
 	r = np.zeros((n_ori,3))
 	for bi in range(n_scaf):
-		bais = [ nba_offset+nba_scaf-bi*nnt_bead-j-1 for j in range(nnt_bead)]
+		nnt_bi = nnt_per_bead[bi]
+		bais = [nba_offset+nba_scaf-nnt_offset_scaf[bi]-j-1 for j in range(nnt_bi)]
 		r[bi] = np.mean( ars.applyPBC( coms[bais]+0.6*a1s[bais], dbox3 ), axis=0) *0.8518
 
 	### get oxDNA staple positions
-	n_stap_5p = (nba_total - nba_scaf - nba_offset) // nnt_bead
-	n_stap_3p = nba_offset // nnt_bead
-	n_stap = n_stap_5p + n_stap_3p
-	r_ox_stap = np.zeros((n_stap,3))
-	strands_ox_stap = np.zeros(n_stap,dtype=int)
-	for bi in range(n_stap_5p):
-		bais = [ nba_total-bi*nnt_bead-j-1 for j in range(nnt_bead) ]
-		r_ox_stap[bi] = np.mean( ars.applyPBC( coms[bais]+0.6*a1s[bais], dbox3 ), axis=0) *0.8518
-		strands_ox_stap[bi] = base_strands[bais[0]]
-	for bi in range(n_stap_3p):
-		bais = [ nba_offset-bi*nnt_bead-j-1 for j in range(nnt_bead) ]
-		r_ox_stap[bi+n_stap_5p] = np.mean( ars.applyPBC( coms[bais]+0.6*a1s[bais], dbox3 ), axis=0) *0.8518
-		strands_ox_stap[bi+n_stap_5p] = base_strands[bais[0]]
+	n_stap_ori = n_ori - n_scaf
 
-	### find mapping between DNAfold strand indices and oxDNA strand indices
-	nstrand = max(strands)
-	strand_ox_to_strand = np.ones(nstrand)
+	### identify unique staple strands and their nucleotide indices from topology
+	staple_strand_ids = []
+	staple_strand_bais = {}
+	for bai in range(nba_total):
+		sid = base_strands[bai]
+		if sid == base_strand_scaf:
+			continue
+		if sid not in staple_strand_bais:
+			staple_strand_ids.append(sid)
+			staple_strand_bais[sid] = []
+		staple_strand_bais[sid].append(bai)
+
+	### compute sliding-window COMs for each oxDNA staple strand
+	strand_coms = {}
+	strand_com_offsets = {}
+	for sid in staple_strand_ids:
+		bais_strand = staple_strand_bais[sid]
+		nnt_strand = len(bais_strand)
+		com_list = []
+		offset_list = []
+		for start in range(0, nnt_strand - nnt_bead + 1, nnt_bead_half):
+			bais = bais_strand[start:start+nnt_bead]
+			pos = np.mean( ars.applyPBC( coms[bais]+0.6*a1s[bais], dbox3 ), axis=0) *0.8518
+			com_list.append(pos)
+			offset_list.append(start)
+		strand_coms[sid] = np.array(com_list)
+		strand_com_offsets[sid] = offset_list
+
+	### precompute DNAfold strand info: bead indices and total nucleotide count
+	dnafold_strand_ids = sorted(set(strands[n_scaf:]))
+	dnafold_strand_stbis = {}
+	dnafold_strand_nnt = {}
+	for ds_id in dnafold_strand_ids:
+		stbis = [bi for bi in range(n_scaf, n_ori) if strands[bi] == ds_id]
+		dnafold_strand_stbis[ds_id] = stbis
+		dnafold_strand_nnt[ds_id] = sum(nnt_per_bead[bi] for bi in stbis)
+
+	### precompute oxDNA strand nucleotide counts
+	ox_strand_nnt = {sid: len(bais) for sid, bais in staple_strand_bais.items()}
+
+	### collect all scaffold-bead-to-staple-COM matches for strand mapping
+	strand_votes = {}
 	for scbi in range(n_scaf):
-		for stbi in range(n_stap):
-			if np.linalg.norm(r[scbi]-r_ox_stap[stbi]) < 1E-3:
-				strand_ox = strands_ox_stap[stbi]
-				strand = strands[complements[scbi]-1]
-				if strand_ox_to_strand[strand_ox-1] == 1:
-					strand_ox_to_strand[strand_ox-1] = strand
-				elif strand_ox_to_strand[strand_ox-1] != strand:
-					print("Error: Conflicting information relating DNAfold strands to oxDNA strands.\n")
+		if is_half_bead[scbi] != 0:
+			continue
+		if len(complements[scbi]) == 0:
+			continue
 
-	### assign staple positions
-	bi = n_scaf
-	for strand in range(2,nstrand+1):
-		for stbi in range(n_stap):
-			if strand_ox_to_strand[strands_ox_stap[stbi]-1] == strand:
-				r[bi] = r_ox_stap[stbi]
-				bi += 1
+		### get the DNAfold strands from complements
+		for stbi in complements[scbi]:
+			ds_id = strands[stbi]
+
+			### find closest staple COM across all oxDNA strands
+			best_dist = np.inf
+			best_sid = None
+			for sid in staple_strand_ids:
+				if len(strand_coms[sid]) == 0:
+					continue
+				dists = np.linalg.norm(strand_coms[sid] - r[scbi], axis=1)
+				idx = np.argmin(dists)
+				if dists[idx] < best_dist:
+					best_dist = dists[idx]
+					best_sid = sid
+
+			if best_sid is not None:
+				if ds_id not in strand_votes:
+					strand_votes[ds_id] = {}
+				if best_sid not in strand_votes[ds_id]:
+					strand_votes[ds_id][best_sid] = 0
+				strand_votes[ds_id][best_sid] += 1
+
+	### resolve strand mapping using majority vote, validated by nucleotide count match
+	dnafold_strand_to_ox_sid = {}
+	used_ox_sids = set()
+	for ds_id in dnafold_strand_ids:
+		if ds_id not in strand_votes:
+			continue
+		expected_nnt = dnafold_strand_nnt[ds_id]
+
+		### sort candidates by vote count (descending)
+		candidates = sorted(strand_votes[ds_id].items(), key=lambda x: -x[1])
+		for sid, count in candidates:
+			if sid in used_ox_sids:
+				continue
+			if ox_strand_nnt[sid] == expected_nnt:
+				dnafold_strand_to_ox_sid[ds_id] = sid
+				used_ox_sids.add(sid)
+				break
+
+		if ds_id not in dnafold_strand_to_ox_sid:
+			print(f"Warning: Could not map DNAfold strand {ds_id} (expected {expected_nnt} nt) to any oxDNA strand.")
+
+	### for each mapped DNAfold strand, assign bead offsets counting backward from end
+	stap_assignment = {}
+	for ds_id, sid in dnafold_strand_to_ox_sid.items():
+		bais_strand = staple_strand_bais[sid]
+		nnt_strand = len(bais_strand)
+		strand_stbis = dnafold_strand_stbis[ds_id]
+
+		### compute cumulative nt offset for each bead from the 5' end
+		nnt_offset_stap = np.zeros(len(strand_stbis)+1, dtype=int)
+		for i, bi in enumerate(strand_stbis):
+			nnt_offset_stap[i+1] = nnt_offset_stap[i] + nnt_per_bead[bi]
+
+		### assign offsets: count backward from end of oxDNA strand
+		for i, bi in enumerate(strand_stbis):
+			nnt_bi = nnt_per_bead[bi]
+			bais = [nnt_strand - nnt_offset_stap[i] - j - 1 for j in range(nnt_bi)]
+			bais_global = [bais_strand[j] for j in bais]
+			stap_assignment[bi] = bais_global
+
+	### compute staple bead positions from assignments
+	for stbi in range(n_scaf, n_ori):
+		if stbi in stap_assignment:
+			bais_global = stap_assignment[stbi]
+			r[stbi] = np.mean( ars.applyPBC( coms[bais_global]+0.6*a1s[bais_global], dbox3 ), axis=0) *0.8518
+		else:
+			print(f"Warning: Staple bead {stbi} was not assigned an oxDNA position.")
 
 	### shift scaffold
 	r[:n_scaf] = np.roll(r[:n_scaf], -scaf_shift, axis=0)
@@ -539,6 +647,7 @@ def buildDNAfoldModel(cadFile):
 	### initialze interaction and geometry arrays
 	strands = []
 	complements = []
+	vstrands = []
 	row_index = []
 	col_index = []
 	dep_index = []
@@ -553,10 +662,12 @@ def buildDNAfoldModel(cadFile):
 	vstrand = scaffold[ni][0]
 	vstrand_prev = vstrand
 	bi_prev = bi_curr
+	ni_prev = ni
 
 	### create bead
 	strands.append(0)
-	complements.append(-1)
+	complements.append([])
+	vstrands.append(vstrand)
 	row_index.append(vstrand_rows[vstrand])
 	col_index.append(vstrand_cols[vstrand])
 	dep_index.append(scaffold[ni][1] // nnt_bead)
@@ -581,11 +692,11 @@ def buildDNAfoldModel(cadFile):
 		dir_3p = getDir3pScaf(scaffold[ni][0])
 		if isFeatureLegal(ni, -dir_3p, nnt_bead):
 			bi_curr += 1
-		elif vstrand != vstrand_prev:
+		elif vstrand != vstrand_prev or abs(ni-ni_prev) != 1:
 			if isFeatureLegal(ni, -dir_3p, nnt_bead_half):
 				bi_curr += 1
 			else:
-				print(f"Error: Scaffold crossover not located at multiple-of-4 position (vstrand {vstrand}).\n")
+				print(f"Error: Scaffold feature not located at multiple-of-4 position (vstrand {vstrand}).\n")
 				sys.exit()
 
 		### update scaffold array with bead index for current nucleotide
@@ -596,18 +707,22 @@ def buildDNAfoldModel(cadFile):
 
 			### create bead
 			strands.append(0)
-			complements.append(-1)
+			complements.append([])
+			vstrands.append(vstrand)
 			row_index.append(vstrand_rows[vstrand])
 			col_index.append(vstrand_cols[vstrand])
 			dep_index.append(scaffold[ni][1] // nnt_bead)
 			is_half_bead.append(0)
 
 			### identify half beads
+			dir_3p_prev = getDir3pScaf(scaffold[ni_prev][0])
+			if not isFeatureLegal(ni_prev, dir_3p_prev, nnt_bead):
+				is_half_bead[-2] = 1
 			if not isFeatureLegal(ni, -dir_3p, nnt_bead):
 				is_half_bead[-1] = 2
-				is_half_bead[-2] = 1
 
 		### update trackers
+		ni_prev = ni
 		bi_prev = bi_curr
 		vstrand_prev = vstrand
 
@@ -638,9 +753,11 @@ def buildDNAfoldModel(cadFile):
 		vstrand = staples[ni][0]
 		vstrand_prev = vstrand
 		bi_prev = bi_curr
+		ni_prev = ni
 
 		### create bead
-		complements.append(-1)
+		complements.append([])
+		vstrands.append(vstrand)
 		row_index.append(vstrand_rows[vstrand])
 		col_index.append(vstrand_cols[vstrand])
 		dep_index.append(staples[ni][1] // nnt_bead)
@@ -658,8 +775,7 @@ def buildDNAfoldModel(cadFile):
 
 		### identify paired beads
 		if scaffold[ni][2] != -1 or scaffold[ni][4] != -1:
-			complements[scaffold[ni][6]] = bi_curr
-			complements[bi_curr] = scaffold[ni][6]
+			complements[bi_curr].append(scaffold[ni][6])
 
 		### track along staple until 3' end reached
 		while staples[ni][4] != -1:
@@ -670,11 +786,11 @@ def buildDNAfoldModel(cadFile):
 			dir_3p = getDir3pStap(staples[ni][0])
 			if isFeatureLegal(ni, -dir_3p, nnt_bead):
 				bi_curr += 1
-			elif vstrand != vstrand_prev:
+			elif vstrand != vstrand_prev or abs(ni-ni_prev) != 1:
 				if isFeatureLegal(ni, -dir_3p, nnt_bead_half):
 					bi_curr += 1
 				else:
-					print(f"Error: Staple crossover not located at multiple-of-4 position (vstrand {vstrand}).\n")
+					print(f"Error: Staple feature not located at multiple-of-4 position (vstrand {vstrand}).\n")
 					sys.exit()
 
 			### update staple array with bead index
@@ -685,7 +801,8 @@ def buildDNAfoldModel(cadFile):
 				strands.append(sti+1)
 
 				### create bead
-				complements.append(-1)
+				complements.append([])
+				vstrands.append(vstrand)
 				row_index.append(vstrand_rows[vstrand])
 				col_index.append(vstrand_cols[vstrand])
 				dep_index.append(staples[ni][1] // nnt_bead)
@@ -694,14 +811,21 @@ def buildDNAfoldModel(cadFile):
 				### identify half beads
 				if not isFeatureLegal(ni, -dir_3p, nnt_bead):
 					is_half_bead[-1] = 2
+				dir_3p_prev = getDir3pStap(staples[ni_prev][0])
+				if not isFeatureLegal(ni_prev, dir_3p_prev, nnt_bead):
 					is_half_bead[-2] = 1
 
 				### identify paired beads
 				if scaffold[ni][2] != -1 or scaffold[ni][4] != -1:
-					complements[scaffold[ni][6]] = bi_curr
-					complements[bi_curr] = scaffold[ni][6]
+					complements[bi_curr].append(scaffold[ni][6])
+
+			### identify additional paired beads
+			if scaffold[ni][2] != -1 or scaffold[ni][4] != -1:
+				if scaffold[ni][6] not in complements[bi_curr]:
+					complements[bi_curr].append(scaffold[ni][6])
 
 			### update trackers
+			ni_prev = ni
 			bi_prev = bi_curr
 			vstrand_prev = vstrand
 
@@ -720,11 +844,16 @@ def buildDNAfoldModel(cadFile):
 	n_stap = n_ori - n_scaf
 	print("Using " + str(n_scaf) + " scaffold beads and " + str(n_stap) + " staple beads.")
 
+	### add complements to scaffold beads (reciprocal assignment)
+	for bi in range(n_scaf, n_ori):
+		for comp in complements[bi]:
+			complements[comp].append(bi)
+
 	### convert to numpy
 	is_half_bead = np.array(is_half_bead, dtype=int)
 
 	### results
-	return strands, complements, row_index, col_index, dep_index, is_half_bead
+	return strands, complements, vstrands, row_index, col_index, dep_index, is_half_bead
 
 
 ### extract necessary info from caDNAno file
@@ -740,6 +869,7 @@ def parseCaDNAno(cadFile):
 	### initialize
 	scaffold = []
 	staples = []
+	loops = []
 	fiveP_end_scaf = None
 	fiveP_ends_stap = []
 	vstrand_rows = {}
@@ -797,6 +927,13 @@ def parseCaDNAno(cadFile):
 					### identify 5' end
 					if nt[2] == -1 and nt[4] != -1:
 						fiveP_ends_stap.append(nt)
+
+			### read loops
+			elif el2_key == "loop":
+
+				### loop over nucleotides
+				for ni_vstrand, loop in enumerate(el2):
+					loops.append([vi, ni_vstrand, loop])
 			
 	### tally up the nucleotides
 	nnt_scaf = sum(1 for s in scaffold if s[2] != -1 or s[4] != -1)
@@ -805,6 +942,11 @@ def parseCaDNAno(cadFile):
 	### error message
 	if fiveP_end_scaf is None:
 		print("Error: Scaffold 5' end not found.\n")
+		sys.exit()
+
+	### check loops
+	if any([l[2] for l in loops]):
+		print("Error: backend analysis does not support loops yet.\n")
 		sys.exit()
 
 	### results
