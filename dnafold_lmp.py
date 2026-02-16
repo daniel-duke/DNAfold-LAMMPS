@@ -33,13 +33,13 @@ import os
 def main():
 
 	### where to get files
-	useDanielFiles = False
+	useDanielFiles = True
 
 	### special code to make Daniel happy
 	if useDanielFiles:
 
 		### design
-		desID = "16HB2x2x2"			# design identification, used to find caDNAno file, also to determine output folder
+		desID = "2HBx4"				# design identification, used to find caDNAno file, also to determine output folder
 		rstapTag = None				# tag for reserved staples file (None for not reserving staples)
 		confTag = None				# if starting bound, tag for oxDNA configuration file (None for caDNAno positions)
 		rseed = 1					# random seed, used for initializing staple positions and LAMMPS thermostat
@@ -49,14 +49,14 @@ def main():
 		simType = "experiment"		# prepended to desID to get name of output folder within standard location
 		simTag = ""					# appended to desID to get name of output folder
 		simIndex = 1				# index of first simulation folder, increases by 1 for each additional simulation
-		nsim = 10					# number of simulations, starting with given random seed and incrementing by 1 for each simulation
+		nsim = 1					# number of simulations, starting with given random seed and incrementing by 1 for each simulation
 
 		### parameters
 		nstep_relax		= 1E6		# steps		- number of relaxation steps (relax to init temperature)
-		nstep_fold		= 1E8		# steps		- number of folding steps (init to final temperature)
+		nstep_fold		= 1E7		# steps		- number of folding steps (init to final temperature)
 		nstep_hold		= 0			# steps		- number of folding steps (stay at final temperature)
 		dump_every		= 1E5		# steps		- number of steps between positions dumps
-		dbox			= 60		# nm		- periodic boundary diameter
+		dbox			= 40		# nm		- periodic boundary diameter
 		T_init			= 25		# C			- initial temperature
 		T_final			= 25		# C			- final temperature
 		ncopy_stap		= 1 		# int		- number of copies for each staple
@@ -382,7 +382,10 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_half_bea
 			rbi = obi + ci*p.n_stap
 			molecules[rbi] = strands[obi] + ci*(p.nstrand-1) + 1
 			types[rbi] = 2
-			size[rbi] = is_half_bead[obi]
+			if is_half_bead[obi]:
+				size[rbi] = 1
+			else:
+				size[rbi] = 2
 			if is_reserved_strand[strands[obi]] and not (p.startBound or p.forceBind):
 				types[rbi] = 3
 				r[rbi] = [0,0,0]

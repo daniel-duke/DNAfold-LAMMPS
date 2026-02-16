@@ -1,4 +1,4 @@
-import armament as ars
+import arsenal as ars
 import utils
 import argparse
 import matplotlib.pyplot as plt
