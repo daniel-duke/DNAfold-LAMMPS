@@ -1,4 +1,4 @@
-import armament as ars
+import arsenal as ars
 import utils
 import numpy as np
 from scipy.stats import linregress
@@ -67,7 +67,13 @@ def main():
 	slope, intercept = linregress(T,deltaG_med)[:2]
 
 	### that little something extra
-	ars.magicPlot()
+	ars.magicPlot(pubReady=True)
+	adjustments = {
+		'xtick.labelsize'	: 18,
+		'ytick.labelsize'	: 18,
+		'axes.labelsize'	: 18,
+	}
+	plt.rcParams.update(adjustments)
 
 	### plot for individual sequences
 	for i in range(nseq):
@@ -82,8 +88,8 @@ def main():
 	print(f"slope      = {slope:.4f} kcal/mol/K")
 	print(f"intercept  = {intercept:.2f} kcal/mol")
 
-	### display
-	plt.show()
+	### save figure
+	plt.savefig('hyb_energy_trend.pdf',dpi=300)
 
 
 ################################################################################
