@@ -56,7 +56,7 @@ def readAtomDump(datFile, nstep_skip=0, coarse_time=1, bdis='all', coarse_points
 		sys.exit()
 
 	### report step counts
-	print("{:1.2e} steps in simulation".format(nstep_recorded*dump_every))
+	print("{:1.2e} steps in simulation".format((nstep_recorded-1)*dump_every))
 	print("{:1.2e} steps recorded".format(nstep_recorded))
 	print("{:1.2e} steps used".format(nstep_used))
 
@@ -494,18 +494,18 @@ def writeGeo(geoFile, dbox3, r, molecules='auto', types='auto', bonds=None, angl
 		for i in range(natom):
 			f.write(f"\t{i+1:<{len_natom}}" + \
 					f" {int(molecules[i]):<{len_nmolecule}}" + \
-					f" {int(types[i]):<{len_natomType}}")
+					f" {int(types[i]):<{len_natomType}} ")
 			if includeCharge:
-				f.write(f" {charges[i]:>{len_q}.{q_precision}f}") 
-			f.write(f" {r[i,0]:>{len_x}.{x_precision}f}" + \
-					f" {r[i,1]:>{len_x}.{x_precision}f}" + \
-					f" {r[i,2]:>{len_x}.{x_precision}f}\n")
+				f.write(f"{charges[i]:>{len_q}.{q_precision}f}") 
+			f.write(f"{r[i,0]:>{len_x}.{x_precision}f} " + \
+					f"{r[i,1]:>{len_x}.{x_precision}f} " + \
+					f"{r[i,2]:>{len_x}.{x_precision}f}\n")
 
 		if nbond:
 			f.write("\nBonds\n\n")
 			for i in range(nbond):
 				f.write(f"\t{i+1:<{len_nbond}} " + \
-						f"{int(bonds[i,0]):<{len_nbondType}}  " + \
+						f"{int(bonds[i,0]):<{len_nbondType}} " + \
 						f"{int(bonds[i,1]):<{len_natom}} " + \
 						f"{int(bonds[i,2]):<{len_natom}}\n")
 
@@ -513,7 +513,7 @@ def writeGeo(geoFile, dbox3, r, molecules='auto', types='auto', bonds=None, angl
 			f.write("\nAngles\n\n")
 			for i in range(nangle):
 				f.write(f"\t{i+1:<{len_nangle}} " + \
-						f"{int(angles[i,0]):<{len_nangleType}}  " + \
+						f"{int(angles[i,0]):<{len_nangleType}} " + \
 						f"{int(angles[i,1]):<{len_natom}} " + \
 						f"{int(angles[i,2]):<{len_natom}} " + \
 						f"{int(angles[i,3]):<{len_natom}}\n")
@@ -605,15 +605,15 @@ def magicPlot(pubReady=False):
 	### set default magic settings
 	paramsPub = {
 		'figure.figsize'	: '8,6',
-		'font.family'		: 'Times',
-		'text.usetex'		: True,
+		'font.family'		: 'Helvetica',
+		'text.usetex'		: False,
 		'errorbar.capsize'	: 3,
 		'lines.markersize'	: 6,
-		'legend.fontsize'	: 20,
-		'xtick.labelsize'	: 20,
-		'ytick.labelsize'	: 20,
-		'axes.labelsize'	: 20,
-		'axes.titlesize'	: 24,
+		'legend.fontsize'	: 18,
+		'xtick.labelsize'	: 18,
+		'ytick.labelsize'	: 18,
+		'axes.labelsize'	: 18,
+		'axes.titlesize'	: 20,
 		'axes.axisbelow'	: True,
 		'grid.color'		: (0.5, 0.5, 0.5, 0.3)
 	}
@@ -665,7 +665,15 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 	std_label		= 'auto'	if 'std_label' not in kwargs else kwargs['std_label']
 	std_color		= 'red'		if 'std_color' not in kwargs else kwargs['std_color']
 	ax				= None		if 'ax' not in kwargs else kwargs['ax']
-	hush			= False		if 'hush' not in kwargs else kwargs['hush']
+	hush			= True		if 'hush' not in kwargs else kwargs['hush']
+
+	### clean data
+	A = np.asarray(A, dtype=float)
+	A = A[~np.isnan(A)]
+	if weights is not None:
+		weights = np.asarray(weights, dtype=float)
+		weights = weights[~np.isnan(A)]
+	N = len(A)
 
 	### determine whether plotting raw data
 	plotData = plotBins or plotSteps or plotLine
@@ -791,12 +799,6 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 	legend = False
 	if label or gauss_label or norm_label or logNorm_label or avg_label or med_label or std_label:
 		legend = True
-
-	### numpify data
-	A = np.asarray(A)
-	if weights is not None:
-		weights = np.asarray(weights)
-	N = len(A)
 
 	### calculate histogram
 	heights, edges = np.histogram(A, nbin, weights=weights, range=Alim_bin)
@@ -925,7 +927,6 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 			patch = plt.fill_between(X, Y_lower/scale, Y_upper/scale, color=color, alpha=0.2, linewidth=0)
 			if gauss_color != 'match':
 				patch.set_color(gauss_color)
-
 
 	### normal fit
 	if plotNorm:
@@ -1062,11 +1063,17 @@ def centerPointsMolecule(points, molecules, dbox3s, center=1, unwrap=True, repor
 	### interpret input
 	if ars.isnumber(dbox3s):
 		dbox3s = np.ones(nstep)*dbox3s
-	if ars.isarray(dbox3s) and ars.isnumber(dbox3s[0]) and len(dbox3s) == 3:
+	elif ars.isarray(dbox3s) and ars.isnumber(dbox3s[0]) and len(dbox3s) == 3:
 		dbox3s = np.ones((nstep,3))*dbox3s
-	elif not ars.isarray(dbox3s) or len(dbox3s) != nstep or not (ars.isnumber(dbox3s[0]) or (ars.isarray(dbox3s[0]) and len(dbox3s[0]) != 3)):
+	elif not ars.isarray(dbox3s) or len(dbox3s) != nstep or not ars.isarray(dbox3s[0]) or len(dbox3s[0]) != 3:
 		print("Error: Cannot center points - dbox3s must be number, nstep-element array, or nstep x 3 array.\n")
 		sys.exit()
+	if len(molecules) < npoint:
+		print("Error: Cannot center points - molecules must be npoint-element array")
+		sys.exit()
+	elif len(molecules) > npoint:
+		print("Warning: Molecules array has too many values, only using the first npoint values.")
+		molecules = molecules[:npoint]
 
 	### sort points by molecule
 	points_moleculed = ars.sortPointsByMolecule(points, molecules)
@@ -1212,7 +1219,11 @@ def optbins(A, maxM):
 
 ### calculate correlation time
 def calcCorrTime(A, hush=False):
-	acf = ars.calcAutocorr(A)
+	A = np.asarray(A, dtype=float)
+	if any(np.isnan(A)):
+		acf = ars.calcAutocorrSafe(A)
+	else:
+		acf = ars.calcAutocorr(A)
 
 	### Sokal window method
 	M = 5
@@ -1251,6 +1262,27 @@ def calcAutocorr(A):
 	acv = np.fft.ifft(psd).real[:N]
 	acv /= np.arange(N, 0, -1)
 	acf = acv / acv[0]
+	return acf
+
+
+### calculate autocorrelation function (with safe handling of missing values)
+def calcAutocorrSafe(A):
+	A = np.asarray(A, dtype=float)
+	valid = ~np.isnan(A)
+	Ac = A - np.nanmean(A)
+	acf = np.zeros(len(A))
+	acf[0] = 1.0
+	var = np.nansum(Ac[valid]**2)
+	if var == 0:
+		return acf
+	for k in range(1, len(A)):
+		v = valid[:-k] & valid[k:]
+		n_pairs = np.sum(v)
+		if n_pairs < 1:
+			acf[k] = 0.0
+			continue
+		num = np.sum(Ac[:-k][v] * Ac[k:][v])
+		acf[k] = num / var
 	return acf
 
 
@@ -1360,9 +1392,14 @@ def checkAllDummy(r):
 
 
 ### determine if file exists
-def checkFileExist(file, name="the", required=True):
+def checkFileExist(file, name="the", required=True, requireData=False):
 	if os.path.isfile(file):
-		return True
+		if not requireData or os.path.getsize(file):
+			return True
+		else:
+			print(f"Error: {name} file has no content:")
+			print(file + "\n")
+			sys.exit()
 	else:
 		if required:
 			print(f"Error: Could not find {name} file:")
@@ -1383,20 +1420,6 @@ def createEmptyFold(newFold):
 	if os.path.exists(newFold):
 		shutil.rmtree(newFold)
 	os.makedirs(newFold)
-
-
-### render sequential array compactly
-def compressSeqArr(A):
-	if not ars.isarray(A):
-		return str(A)
-	elif len(A) == 1:
-		return str(A[0])
-	elif len(A) == 2:
-		return f"[{A[0]} {A[1]}]"
-	elif all(A[i]+1 == A[i+1] for i in range(len(A)-1)):
-		return f"[{A[0]} ... {A[-1]}]"
-	else:
-		return str(np.asarray(A))
 
 
 ### test if variable is numeric (both float and integer count)
