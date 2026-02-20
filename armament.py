@@ -667,45 +667,36 @@ def unpickle(pklFile, dims=None, hushExtraFlag=False):
 
 
 ### set pretty matplotlib defaults
-def magicPlot(pubReady=False):
+def magicPlot(pubReady=False, useTex=False):
+
+	### determine font
+	if not useTex:
+		font = 'Helvetica'
+	else:
+		font = 'Times'
+
+	### determine font size
+	if not pubReady:
+		fontsize = 14
+	else:
+		fontsize = 18
 
 	### set default magic settings
 	params = {
 		'figure.figsize'	: '8,6',
-		'font.family'		: 'Times',
-		'text.usetex'		: True,
+		'font.family'		: font,
+		'text.usetex'		: useTex,
 		'errorbar.capsize'	: 3,
 		'lines.markersize'	: 6,
-		'legend.fontsize'	: 14,
-		'xtick.labelsize'	: 14,
-		'ytick.labelsize'	: 14,
-		'axes.labelsize'	: 14,
-		'axes.titlesize'	: 16,
+		'legend.fontsize'	: fontsize,
+		'xtick.labelsize'	: fontsize,
+		'ytick.labelsize'	: fontsize,
+		'axes.labelsize'	: fontsize,
+		'axes.titlesize'	: fontsize+2,
 		'axes.axisbelow'	: True,
 		'grid.color'		: (0.5, 0.5, 0.5, 0.3)
 	}
 	plt.rcParams.update(params)
-
-	### set default magic settings
-	paramsPub = {
-		'figure.figsize'	: '8,6',
-		'font.family'		: 'Times',
-		'text.usetex'		: True,
-		'errorbar.capsize'	: 3,
-		'lines.markersize'	: 6,
-		'legend.fontsize'	: 20,
-		'xtick.labelsize'	: 20,
-		'ytick.labelsize'	: 20,
-		'axes.labelsize'	: 20,
-		'axes.titlesize'	: 24,
-		'axes.axisbelow'	: True,
-		'grid.color'		: (0.5, 0.5, 0.5, 0.3)
-	}
-
-	if not pubReady:
-		plt.rcParams.update(params)
-	else:
-		plt.rcParams.update(paramsPub)
 
 
 ### plot a some nice points

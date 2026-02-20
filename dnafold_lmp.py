@@ -33,7 +33,7 @@ import os
 def main():
 
 	### where to get files
-	useDanielFiles = True
+	useDanielFiles = False
 
 	### special code to make Daniel happy
 	if useDanielFiles:
@@ -52,10 +52,10 @@ def main():
 		nsim = 1					# number of simulations, starting with given random seed and incrementing by 1 for each simulation
 
 		### parameters
-		nstep_relax		= 1E6		# steps		- number of relaxation steps (relax to init temperature)
+		nstep_relax		= 1E5		# steps		- number of relaxation steps (relax to init temperature)
 		nstep_fold		= 1E7		# steps		- number of folding steps (init to final temperature)
 		nstep_hold		= 0			# steps		- number of folding steps (stay at final temperature)
-		dump_every		= 1E5		# steps		- number of steps between positions dumps
+		dump_every		= 1E4		# steps		- number of steps between positions dumps
 		dbox			= 40		# nm		- periodic boundary diameter
 		T_init			= 25		# C			- initial temperature
 		T_final			= 25		# C			- final temperature

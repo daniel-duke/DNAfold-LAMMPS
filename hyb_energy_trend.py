@@ -68,12 +68,6 @@ def main():
 
 	### that little something extra
 	ars.magicPlot(pubReady=True)
-	adjustments = {
-		'xtick.labelsize'	: 18,
-		'ytick.labelsize'	: 18,
-		'axes.labelsize'	: 18,
-	}
-	plt.rcParams.update(adjustments)
 
 	### plot for individual sequences
 	for i in range(nseq):
@@ -89,7 +83,7 @@ def main():
 	print(f"intercept  = {intercept:.2f} kcal/mol")
 
 	### save figure
-	plt.savefig('hyb_energy_trend.pdf',dpi=300)
+	plt.show()
 
 
 ################################################################################

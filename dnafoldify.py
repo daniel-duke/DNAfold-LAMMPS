@@ -43,12 +43,12 @@ def main():
 	parser.add_argument('--cadFile',			type=str, required=True, 	help='name of caDNAno file')
 	parser.add_argument('--debug',				action='store_true',		help='whether to print debugging output')
 	parser.add_argument('--cleanOnly',			action='store_true',		help='whether to only check compatability and clean up skips and loops')
+	parser.add_argument('--optimize',			action='store_true',		help='use global optimization instead of greedy shifting')
 	parser.add_argument('--keepScafLoop',		action='store_true',		help='whether to keep scafLoop entries')
 	parser.add_argument('--keepStapLoop',		action='store_true',		help='whether to keep stapLoop entries')
 	parser.add_argument('--avoidAligningEnds',	action='store_true',		help='whether to avoid aligning two complementary but unstacked ends')
 	parser.add_argument('--avoidHalfBeads',		action='store_true',		help='whether to use half beads')
 	parser.add_argument('--nshift',				type=int, default=0,		help='stop at Nth shift and print debug info (0 = disabled)')
-	parser.add_argument('--optimize',			action='store_true',		help='use global optimization instead of greedy shifting')
 
 	### set arguments
 	args = parser.parse_args()
@@ -1139,7 +1139,6 @@ def solveComponent(component, all_candidates, edges):
 		return {idx: best_ci} if best_ci is not None else {}
 
 	### general solver: brute-force over all candidate combinations
-	### for small components this is fast (max ~3^6 = 729 combinations)
 	### build list of (group_idx, [candidate_indices])
 	group_cands = []
 	for idx in component:
@@ -1239,7 +1238,7 @@ def applyAllPlacements(scaffold, staples, colors_scaffold, colors_staples, group
 			colors, colorCs = colorCs, colors
 			dir_3p_ref = -dir_3p_ref
 
-		### use fixCore to apply the shift (adapts to live array state)
+		### apply the shift (adapts to live array state)
 		result = fixCore(nts, ntCs, colors, colorCs, group['ni_rep'],
 			dir_shift, vstrand_ref, dir_3p_ref, p)
 		if result is False:
