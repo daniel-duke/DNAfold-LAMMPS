@@ -6,6 +6,7 @@ from scipy.stats import gaussian_kde
 from scipy.stats import norm
 from scipy.stats import lognorm
 from scipy.special import gammaln
+from scipy.ndimage import gaussian_filter1d
 import pickle
 import os
 import sys
@@ -16,7 +17,7 @@ def readAtomDump(datFile, nstep_skip=0, coarse_time=1, bdis='all', coarse_points
 	### additional keyword args
 	ignorePBC		= False		if 'ignorePBC' not in kwargs else kwargs['ignorePBC']
 	getDbox3s		= False		if 'getDbox3s' not in kwargs else kwargs['getDbox3s']
-	getUsedEvery	= False		if 'getUsedEvery' not in kwargs else kwargs['getUsedEvery']
+	getDstep		= False		if 'getDstep' not in kwargs else kwargs['getDstep']
 	report_every	= 1000		if 'report_every' not in kwargs else kwargs['report_every']
 	
 	### notes
@@ -36,9 +37,10 @@ def readAtomDump(datFile, nstep_skip=0, coarse_time=1, bdis='all', coarse_points
 
 	### extract metadata
 	nbd_total = int(content[3].split()[0])
-	dump_every = 0
 	if len(content) > nbd_total+10:
-		dump_every = int(content[nbd_total+10].split()[0]) - int(content[1].split()[0])
+		dstep = int(content[nbd_total+10].split()[0]) - int(content[1].split()[0])
+	else:
+		dstep = 0
 	nstep_recorded = int(len(content)/(nbd_total+9))
 	nstep_trimmed = int((nstep_recorded-nstep_skip-1)/coarse_time)+1
 	if nstep_trimmed <= 0:
@@ -55,7 +57,7 @@ def readAtomDump(datFile, nstep_skip=0, coarse_time=1, bdis='all', coarse_points
 		sys.exit()
 
 	### report step counts
-	print("{:1.2e} steps in simulation".format((nstep_recorded-1)*dump_every))
+	print("{:1.2e} steps in simulation".format((nstep_recorded-1)*dstep))
 	print("{:1.2e} steps recorded".format(nstep_recorded))
 	print("{:1.2e} steps used".format(nstep_used))
 
@@ -67,7 +69,7 @@ def readAtomDump(datFile, nstep_skip=0, coarse_time=1, bdis='all', coarse_points
 	elif ars.isinteger(bdis):
 		bdis = [[bdis]]
 	elif ars.isarray(bdis) and ars.isinteger(bdis[0]):
-		bdis = [bdis[::coare_points]]
+		bdis = [bdis[::coarse_points]]
 	elif ars.isarray(bdis) and ars.isarray(bdis[0]) and ars.isinteger(bdis[0][0]):
 		for i in range(len(bdis)):
 			bdis[i] = bdis[i][::coarse_points]
@@ -112,7 +114,7 @@ def readAtomDump(datFile, nstep_skip=0, coarse_time=1, bdis='all', coarse_points
 	output.append(dbox3s[0,0])
 	if getDbox3s: output[-1] = dbox3s
 	if len(bdis) > 1: output.append(groups)
-	if getUsedEvery: output.append(dump_every*coarse_time)
+	if getDstep: output.append(dstep*coarse_time)
 	return output
 
 
@@ -129,6 +131,23 @@ def getNstep(datFile, nstep_skip=0, coarse_time=1):
 	nstep_recorded = int(len(content)/(nbd_total+9))
 	nstep_trimmed = int((nstep_recorded-nstep_skip-1)/coarse_time)+1
 	return nstep_trimmed
+
+
+### extract effective dump every from lammps-style trajectory
+def getDstep(datFile, coarse_time=1):
+
+	### load trajectory file
+	ars.checkFileExist(datFile, "trajectory")
+	with open(datFile, 'r') as f:
+		content = f.readlines()
+
+	### extract dump frequency
+	nbd_total = int(content[3].split()[0])
+	if len(content) > nbd_total+10:
+		dstep = int(content[nbd_total+10].split()[0]) - int(content[1].split()[0])
+	else:
+		dstep = 0
+	return dstep*coarse_time
 
 
 ### read the given columns from a dump file
@@ -699,6 +718,13 @@ def magicPlot(pubReady=False, useTex=False):
 	plt.rcParams.update(params)
 
 
+### get softened version of color
+def soften(color, alpha):
+	rgb = np.array(to_rgb(color))
+	rgb_soft = alpha * rgb + (1 - alpha)
+	return tuple(rgb_soft)
+
+
 ### plot a some nice points
 def plotPoints(X, Y, title=None, figLabel="Points", Xlim='auto', Ylim='auto', Xlabel=None, Ylabel=None, **kwargs):
 	
@@ -1089,15 +1115,15 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 	if avg_label == 'auto':
 		avg_label = f"$\\mu$"
 	elif avg_label is not None:
-		avg_label = "$\\mu_{\\textrm{" + f"{avg_label}" + "}}$"
+		avg_label = "$\\mu_{\\mathrm{" + f"{avg_label}" + "}}$"
 	if med_label == 'auto':
 		med_label = f"$M$"
 	elif med_label is not None:
-		med_label = "$M_{\\textrm{" + f"{med_label}" + "}}$"
+		med_label = "$M_{\\mathrm{" + f"{med_label}" + "}}$"
 	if std_label == 'auto':
 		std_label = f"$\\sigma$"
 	elif std_label is not None:
-		std_label = "$\\sigma_{\\textrm{" + f"{std_label}" + "}}$"
+		std_label = "$\\sigma_{\\mathrm{" + f"{std_label}" + "}}$"
 
 	### determine whether plotting legend
 	legend = False
@@ -1352,7 +1378,7 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 
 
 ### shift trajectory, placing the given point at the center, optionally unwrapping molecules at boundary
-def centerPointsMolecule(points, molecules, dbox3s, center=1, unwrap=True, report_every=100):
+def centerPointsMolecule(points, molecules, dbox3s, center=1, unwrap=True, report_every=1000):
 
 	### notes
 	# as the notation suggests, the indices contained in molecules must start at 1.
@@ -1465,11 +1491,11 @@ def unwrapChain(r, dbox3):
 
 
 ### align the principal components of the given points with coordinate axes
-def alignPCs(r, indices='all', axis_rank=[0,1,2], getPCs=False):
+def alignPCs(r, indices='all', axis_ranking=[0,1,2], getPCs=False):
 
 	### notes
 	# indices gives the points from which to center, calculate PCs, and rotate.
-	# axis rank gives the PC that each axis gets (in default, x-axis gets largest PC).
+	# axis_ranking gives the PC that each axis gets (in default, x-axis gets largest PC).
 	# as is standard, the positions array contains points in the first dimension and
 	  # coordinates in the second; in covariance terminology, this translates to 
 	  # observations in rows and variables in columns.
@@ -1491,7 +1517,7 @@ def alignPCs(r, indices='all', axis_rank=[0,1,2], getPCs=False):
 	cov = np.cov(r_centered[indices], rowvar=False)				
 	eigenvalues, eigenvectors = np.linalg.eigh(cov)
 	PCs_decreasing = eigenvectors[:,np.argsort(eigenvalues)[::-1]]
-	PCs_axisRanked = PCs_decreasing[:,axis_rank]
+	PCs_axisRanked = PCs_decreasing[:,axis_ranking]
 
 	### enforce right-handedness
 	if np.linalg.det(PCs_axisRanked) < 0:
@@ -1600,14 +1626,26 @@ def checkOverlap(r0, r_other, sigma, dbox3):
 	return np.any(np.linalg.norm(ars.applyPBC(r_other-r0, dbox3),axis=1) < sigma)
 
 
-### calculate moving average of an array
-def movingAvg(A, stride=1):
+### smooth evenly-spaced time series with moving average
+def movAvgFilter(A, stride=1):
 	if stride < 1:
 		print("Flag: Skipping moving average, stride must be positive integer.")
-	avg = np.convolve(A, np.ones(stride)/stride, mode='valid')
-	pad_left = (stride - 1) // 2
-	pad_right = stride // 2
-	return np.pad(avg, (pad_left,pad_right), mode='edge')
+		return A
+	kernel = np.ones(stride)
+	full = np.convolve(A, kernel, mode='full')
+	counts = np.convolve(np.ones(len(A)), kernel, mode='full')
+	center = (stride - 1) // 2
+	full = full[center : center + len(A)]
+	counts = counts[center : center + len(A)]
+	return full / counts
+
+
+### smooth evenly-spaced time series with Gaussian kernel
+def gaussFilter(A, sigma):
+	if sigma < 1:
+		print("Flag: Skipping Gaussian filter, sigma must be positive integer.")
+		return A
+	return gaussian_filter1d(A, sigma)
 
 
 ### divide vector by magnitude
@@ -1733,6 +1771,14 @@ def compressArr(A):
 		return f"[{A[0]} ... {A[-1]}]"
 	else:
 		return str(np.asarray(A))
+
+
+### clip and normalize between two values
+def clipNorm(x, a, b):
+	if b <= a:
+		print("Error: Upper clip limit must be greater than lower clip limit.")
+		sys.exit()
+	return np.clip((x - a) / (b - a), 0, 1)
 
 
 ### test if variable is numeric (both float and integer count)

@@ -6,7 +6,7 @@ import json
 import sys
 
 ## Description
-# this script contains various functions useful for running and analysing
+# this script contains various functions useful for running and analyzing
   # DNAfold simulations.
 
 
@@ -113,6 +113,9 @@ def getRseeds(copiesFile=None, rseed=None, rseed_seq=None):
 
 ### read file containing simulation folder names and (optionally) random seeds
 def readCopies(copiesFile):
+	if "/" in copiesFile:
+		print("Error: Copies file must be in current directory.\n")
+		sys.exit()
 	ars.checkFileExist(copiesFile, "copies")
 	with open(copiesFile, 'r') as f:
 		content = f.readlines()
@@ -129,6 +132,31 @@ def readCopies(copiesFile):
 		if len(line) > 2:
 			rseeds_seq[i] = int(line[2])
 	return copyNames, rseeds, rseeds_seq
+
+
+### check position source files
+def getPositionSource(cadFile, oxFiles, geoFile):
+
+	### determine potential sources
+	cadnano	= (cadFile is not None and not oxFiles is not None)
+	oxdna	= (cadFile is not None and not oxFiles is None)
+	lammps	= (geoFile is not None)
+
+	### check number or sources
+	if cadnano + oxdna + lammps == 0:
+		print("Error: Cannot determine position source - not enough files.\n")
+		sys.exit()
+	elif cadnano + oxdna + lammps > 1:
+		print("Error: Cannot determine position source - too many files.\n")
+		sys.exit()
+
+	### result
+	if cadnano:
+		return 'cadnano'
+	elif oxdna:
+		return 'oxdna'
+	elif lammps:
+		return 'lammps'
 
 
 ### read oxdna configuration
@@ -164,7 +192,7 @@ def readHybStatus(hybFile, sizes, nstep_skip=0, coarse_time=1, nstep_max='all', 
 	### added keyword args
 	n_read			= 'all'		if 'n_read' not in kwargs else kwargs['n_read']
 	includeMis		= False		if 'includeMis' not in kwargs else kwargs['includeMis']
-	getUsedEvery	= False		if 'getUsedEvery' not in kwargs else kwargs['getUsedEvery']
+	getDstep		= False		if 'getDstep' not in kwargs else kwargs['getDstep']
 	
 	### load hyb status file
 	print("Loading hybridization status...")
@@ -177,7 +205,7 @@ def readHybStatus(hybFile, sizes, nstep_skip=0, coarse_time=1, nstep_max='all', 
 	nbead = 0
 	while ars.isnumber(content[nbead+1].split()[0]):
 		nbead += 1
-	dump_every = int(content[nbead+1].split()[1])
+	dstep = int(content[nbead+1].split()[1])
 	nstep_recorded = int(len(content)/(nbead+1))
 	nstep_trimmed = int((nstep_recorded-nstep_skip-1)/coarse_time)+1
 	if nstep_trimmed <= 0:
@@ -202,7 +230,7 @@ def readHybStatus(hybFile, sizes, nstep_skip=0, coarse_time=1, nstep_max='all', 
 		sys.exit()
 
 	### report step counts
-	print("{:1.2e} steps in simulation".format(nstep_recorded*dump_every))
+	print("{:1.2e} steps in simulation".format(nstep_recorded*dstep))
 	print("{:1.2e} steps recorded".format(nstep_recorded))
 	print("{:1.2e} steps used".format(nstep_used))
 
@@ -220,13 +248,13 @@ def readHybStatus(hybFile, sizes, nstep_skip=0, coarse_time=1, nstep_max='all', 
 
 	### result
 	output = [ hyb_status ]
-	if getUsedEvery: output.append(dump_every*coarse_time)
+	if getDstep: output.append(dstep*coarse_time)
 	if len(output) == 1: output = output[0]
 	return output
 
 
 ### extract dump frequency from hyb status file
-def getDumpEveryHyb(hybFile):
+def getDstepHyb(hybFile):
 	ars.checkFileExist(hybFile, "hybridization status")
 	with open(hybFile, 'r') as f:
 		content = f.readlines()
@@ -235,20 +263,22 @@ def getDumpEveryHyb(hybFile):
 	nbead = 0
 	while ars.isnumber(content[nbead+1].split()[0]):
 		nbead += 1
-	dump_every = int(content[nbead+1].split()[1])
+	dstep = int(content[nbead+1].split()[1])
 
 	### results
-	return dump_every
+	return dstep
 
 
 ### prepare basic DNAfold ovito scene
 def setOvitoBasics(pipeline):
+
+	### import ovito
 	from ovito import scene
 	from ovito.vis import Viewport
 
 	### disable simulation cell
-	vis_element = pipeline.source.data.cell.vis
-	vis_element.enabled = False
+	cell_vis = pipeline.source.data.cell.vis
+	cell_vis.enabled = False
 
 	### set default particle radius and bond width
 	particle_vis = pipeline.source.data.particles.vis
@@ -273,6 +303,7 @@ def setOvitoBasics(pipeline):
 	### third viewport camera
 	viewport = scene.viewports[2]
 	viewport.type = Viewport.Type.PERSPECTIVE
+	viewport
 	viewport.camera_dir = (-1,0,0)
 	viewport.camera_up = (0,-1,0)
 	viewport.zoom_all()
@@ -280,8 +311,8 @@ def setOvitoBasics(pipeline):
 	### fourth viewport camera
 	viewport = scene.viewports[3]
 	viewport.type = Viewport.Type.PERSPECTIVE
-	viewport.camera_dir = (-1,1,1)
 	viewport.camera_up = (0,-1,0)
+	viewport.camera_dir = (-1,1,1)
 	viewport.zoom_all()
 
 	### results
@@ -372,15 +403,40 @@ def kabschAlgorithm(r_real, r_ideal, indices='all', getR=False):
 
 
 ### calculate mean structure of trajectory
-def calcMeanStructure(points):
-    nstep = points.shape[0]
-    nbead = points.shape[1]
-    reference = points[0]
-    points_aligned = np.zeros_like(points)
-    for i in range(nstep):
-        points_aligned[i] = kabschAlgorithm(points[i], reference)
-    mean_structure = np.mean(points_aligned, axis=0)
-    return mean_structure
+def calcMeanStructure(points, indices='all', max_iter=100, tol=1e-6):
+
+	### interpret input
+	if isinstance(indices, str) and indices == 'all':
+		indices = np.arange(len(r_real))
+	elif ars.isinteger(indices):
+		indices = np.arange(indices)
+	elif not ars.isarray(indices) or not ars.isinteger(indices[0]):
+		print("Error: indices must be 'auto', integer, or int array.\n")
+		sys.exit()
+
+	### initialize reference positions
+	r_ref = points[0].copy()
+
+	### iteratively find 
+	for _ in range(max_iter):
+		points_aligned = np.zeros_like(points)
+		
+		### loop over frames
+		for i, r_frame in enumerate(points):
+			R = kabschAlgorithm(r_frame, r_ref, indices=indices, getR=True)[1]
+			com_frame = np.mean(r_frame[indices], axis=0)
+			com_ref = np.mean(r_ref[indices], axis=0)
+			points_aligned[i] = (r_frame - com_frame) @ R + com_ref
+		
+		### check for convergence
+		r_mean = np.mean(points_aligned, axis=0)
+		rmsd = np.sqrt(np.mean(np.sum((r_mean[indices] - r_ref[indices]) ** 2, axis=1)))
+		if rmsd < tol:
+			break
+		r_ref = r_mean
+	
+	### result
+	return r_mean
 
 
 ### calculate RMSD between a trajectory of points and an ideal configuration
@@ -394,7 +450,7 @@ def calcRMSD(points, r_ideal):
 
 
 ### initialize positions according to caDNAno positions
-def initPositionsCaDNAno(cadFile, scaf_shift=0, half_split=0):
+def initPositionsCaDNAno(cadFile, scaf_shift=0, r12_half=0, r12_eq=2.72, r12_helix=2.4):
 	print("Initializing positions from caDNAno...")
 
 	### parse caDNAno file
@@ -412,20 +468,20 @@ def initPositionsCaDNAno(cadFile, scaf_shift=0, half_split=0):
 	dep_middle = max(dep_index)/2
 	r = np.zeros((n_ori,3))
 	for bi in range(n_ori):
-		r[bi,0] = (col_index[bi]-col_middle)*2.4
-		r[bi,1] = (row_index[bi]-row_middle)*2.4
-		r[bi,2] = (dep_index[bi]-dep_middle)*2.72
+		r[bi,0] = (col_index[bi]-col_middle)*r12_helix
+		r[bi,1] = (row_index[bi]-row_middle)*r12_helix
+		r[bi,2] = (dep_index[bi]-dep_middle)*r12_eq
 
 		### shift half beads away from bead center
-		if half_split:
+		if r12_half:
 			if bi < n_scaf:
 				dir_3p = getDir3pScaf(vstrands[bi])
 			else:
 				dir_3p = getDir3pStap(vstrands[bi])
 			if is_half_bead[bi] == 1:
-				r[bi,2] -= dir_3p*half_split/2*2.72
+				r[bi,2] -= dir_3p*r12_half*r12_eq/2
 			if is_half_bead[bi] == 2:
-				r[bi,2] += dir_3p*half_split/2*2.72
+				r[bi,2] += dir_3p*r12_half*r12_eq/2
 
 	### center about scaffold
 	n_scaf = sum(strands==1)
@@ -613,19 +669,26 @@ def initPositionsOxDNA(cadFile, topFile, confFile, scaf_shift=0):
 	r -= np.mean(r[:n_scaf], axis=0)
 
 	### align with principal components of scaffold
-	r = ars.alignPCs(r, n_scaf, [2,1,0])
+	r = ars.alignPCs(r, n_scaf, [1,2,0])
 
-	### flip such that 5p scaffold end is in back (min x) upper (min y) left (min z) corner
-	r *= np.sign(r[0])*[-1,-1,-1]
+	### flip such that 5p scaffold end is top (min y) left (min x) corner
+	if r[0,0] > 0:
+		r *= [-1,-1,1]
+	if r[0,1] > 0:
+		r *= [1,-1,-1]
 
 	### results
 	return r, strands
 
 
-### simulation time in seconds
-def getTime(nstep, dump_every, dt=0.01, scale=5200):
-	return np.arange(nstep)*dump_every*dt*scale*1E-9
+### simulation time step in seconds
+def getTimeStep(dstep, dt=0.01, scale=5200):
+	return dstep*dt*scale*1E-9
 
+
+### simulation time array in seconds
+def getTime(nstep, dstep, dt=0.01, scale=5200):
+	return np.arange(nstep)*dstep*dt*scale*1E-9
 
 
 ################################################################################

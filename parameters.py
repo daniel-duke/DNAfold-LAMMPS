@@ -59,16 +59,22 @@ class parameters:
 			self.scaf_shift = 0
 			self.paramFlag = True
 
-		### check staple copies compatibility with force binding
+		### check staple copies compatibility with forced binding
 		if self.forceBind and self.ncopy_stap > 1:
 			print("Flag: Multiple staple copies useless when force binding, using only 1 staple copy.")
 			self.forceBind = False
 			self.paramFlag = True
 
-		### check misbinding compatibility with force binding
+		### check misbinding compatibility with forced binding
 		if self.forceBind and self.misbinding:
 			print("Flag: Misbinding useless when force binding, removing misbinding.")
 			self.misbinding = False
+			self.paramFlag = True
+
+		### check energy levels compatibility with forced binding
+		if self.forceBind and self.nlevel_U > 1:
+			print("Flag: Multipel energy levels useless when force binding, setting energy levels to 1.")
+			self.nlevel_U = 1
 			self.paramFlag = True
 
 		### check sequence dependence compatibility with energy levels
@@ -123,9 +129,9 @@ class parameters:
 			f.write(f"dump_every        {self.dump_every:0.0f}\n")
 			f.write(f"dt [ns]           {self.dt}\n")
 			f.write(f"dbox [nm]         {self.dbox:0.2f}\n")
+			f.write(f"T_relax [C]       {self.T_relax}\n")
 			f.write(f"T_init [C]        {self.T_init}\n")
 			f.write(f"T_final [C]       {self.T_final}\n")
-			f.write(f"T_relax [C]       {self.T_relax}\n")
 			f.write(f"ncopy_stap        {self.ncopy_stap}\n")
 			f.write(f"circularScaf      {self.circularScaf}\n")
 			f.write(f"scaf_shift        {self.scaf_shift}\n")

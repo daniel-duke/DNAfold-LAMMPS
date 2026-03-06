@@ -25,11 +25,11 @@ def main():
 
 	### get arguments
 	parser = argparse.ArgumentParser()
-	parser.add_argument('--copiesFile',	type=str,	default=None,	help='name of copies file (first column - simulation folder names; second column - random seeds)')
-	parser.add_argument('--simFold',	type=str,	default=None,	help='name of simulation folder, used if no copies file, defaults to current folder')
-	parser.add_argument('--nstep',		type=float,	required=True,	help='number of simulation steps')
-	parser.add_argument('--astapFile',	type=str,	default=None,	help='if adding staples, path to add staple file')
-	parser.add_argument('--rseed',		type=int,	default=None,	help='if adding staples, random seed for initializing staple positions, only used if copies file does not contain random seeds')
+	parser.add_argument('--copiesFile',	type=str, default=None,		help='name of copies file (first column - simulation folder names; second column - random seeds)')
+	parser.add_argument('--simFold',	type=str, default=None,		help='name of simulation folder, used if no copies file, defaults to current folder')
+	parser.add_argument('--nstep',		type=float, required=True,	help='number of simulation steps')
+	parser.add_argument('--astapFile',	type=str, default=None,		help='if adding staples, path to add staple file')
+	parser.add_argument('--rseed',		type=int, default=None,		help='if adding staples, random seed for initializing staple positions, only used if copies file does not contain random seeds')
 
 	### parameters
 	r12_eq = 2.72				# if adding staples, equilibrium bead separation
@@ -110,7 +110,7 @@ def editInput(lammpsFile, nstep, astapFile):
 
 			### if adding stales, use geometry
 			if astapFile is not None:
-				content_out.append("fix extras      all property/atom i_size i_hyb_status i_is_crossover\n")
+				content_out.append("fix extras      all property/atom i_size i_hyb_status i_is_crossover ghost yes\n")
 				content_out.append("read_data       restart_geometry.in fix extras NULL Extras &\n")
 				content_out.append("                extra/bond/per/atom 10 &\n")
 				content_out.append("                extra/angle/per/atom 10 &\n")
@@ -119,7 +119,7 @@ def editInput(lammpsFile, nstep, astapFile):
 			### otherwise, use binary
 			else:
 				content_out.append("read_restart    restart_binary2.out\n")
-				content_out.append("fix extras      all property/atom i_size i_hyb_status i_is_crossover\n")
+				content_out.append("fix extras      all property/atom i_size i_hyb_status i_is_crossover ghost yes\n")
 			
 			### skip the appropriate number of lines
 			if content_in[i+2].startswith("read_data"):

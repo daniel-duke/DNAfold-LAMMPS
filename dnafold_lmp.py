@@ -33,7 +33,7 @@ import os
 def main():
 
 	### where to get files
-	useDanielFiles = False
+	useDanielFiles = True
 
 	### special code to make Daniel happy
 	if useDanielFiles:
@@ -52,10 +52,10 @@ def main():
 		nsim = 1					# number of simulations, starting with given random seed and incrementing by 1 for each simulation
 
 		### parameters
-		nstep_relax		= 1E5		# steps		- number of relaxation steps (relax to init temperature)
-		nstep_fold		= 1E7		# steps		- number of folding steps (init to final temperature)
+		nstep_relax		= 1E6		# steps		- number of relaxation steps (relax to init temperature)
+		nstep_fold		= 4E6		# steps		- number of folding steps (init to final temperature)
 		nstep_hold		= 0			# steps		- number of folding steps (stay at final temperature)
-		dump_every		= 1E4		# steps		- number of steps between positions dumps
+		dump_every		= 1E5		# steps		- number of steps between positions dumps
 		dbox			= 40		# nm		- periodic boundary diameter
 		T_init			= 25		# C			- initial temperature
 		T_final			= 25		# C			- final temperature
@@ -64,9 +64,9 @@ def main():
 		scaf_shift		= 0			# int		- if linear scaffold, bead shift for cut location (3' end chasing 5' end)
 		forceBind		= False		# bool		- whether to force hybridization (not applied if >1 staple copies)
 		startBound		= False		# bool		- whether to start at caDNAno positions
-		seqDepHyb		= True		# bool		- whether to use sequence dependent hybridization energies
+		seqDepHyb		= False		# bool		- whether to use sequence dependent hybridization energies
 		misbinding		= False		# bool		- whether to include misbinding (only scaf-stap currently)
-		nlevel_U		= 6			# int		- number of hybridization energy levels (bond types)
+		nlevel_U		= 1			# int		- number of hybridization energy levels (bond types)
 		npoint_T		= 1			# int		- number of points for hybridization energy vs temperature line (for each bead pair)
 
 		### get input files
@@ -100,11 +100,11 @@ def main():
 
 		### get arguments
 		parser = argparse.ArgumentParser()
-		parser.add_argument('--inFile',		type=str,	required=True,	help='name of input file, which contains file names and parameters')
-		parser.add_argument('--copiesFile',	type=str,	default=None,	help='name of copies file (first column - simulation folder names; second (optional) column - random seeds)')
-		parser.add_argument('--simFold',	type=str,	default=None,	help='name of simulation folder, only used if no copies file, defaults to current folder')
-		parser.add_argument('--rseed',		type=int,	default=None,	help='random seed for initializing staple positions and LAMMPS thermostat, only used if copies file does not contain random seeds')
-		parser.add_argument('--rseed_seq',	type=int,	default=None,	help='random seed for sequence, used only if copies file does not contain sequence random seeds')
+		parser.add_argument('--inFile',		type=str, required=True,	help='name of input file, which contains file names and parameters')
+		parser.add_argument('--copiesFile',	type=str, default=None,		help='name of copies file (first column - simulation folder names; second (optional) columns - random seeds); third (optional) column - sequence random seeds)')
+		parser.add_argument('--simFold',	type=str, default=None,		help='name of simulation folder, only used if no copies file, defaults to current folder')
+		parser.add_argument('--rseed',		type=int, default=None,		help='random seed for initializing staple positions and LAMMPS thermostat, only used if copies file does not contain random seeds')
+		parser.add_argument('--rseed_seq',	type=int, default=None,		help='random seed for sequence, used only if copies file does not contain sequence random seeds')
 
 		### set arguments
 		args = parser.parse_args()
@@ -269,16 +269,16 @@ def readInput(inFile=None, cadFile=None, rstapFile=None, oxFiles=None, nstep_rel
 				if not line or line.startswith('#'):
 					continue
 				if '=' not in line:
-					print(f"Error: Invalid line in input file: {line}.\n")
+					print(f"Error: Invalid line in input file: {line}\n")
 					sys.exit()
 				key, value = map(str.strip, line.split('=', 1))
 				if key not in param_defaults:
-					print(f"Error: Unknown parameter: {key}.\n")
+					print(f"Error: Unknown parameter: {key}\n")
 					sys.exit()
 				try:
 					params[key] = param_types[key](value)
 				except:
-					print(f"Error: Cannot parse value for '{key}': {value}.\n")
+					print(f"Error: Cannot parse value for '{key}': {value}\n")
 					sys.exit()
 
 	### apply defaults and check for required values
@@ -286,7 +286,7 @@ def readInput(inFile=None, cadFile=None, rstapFile=None, oxFiles=None, nstep_rel
 		if key not in params:
 			if default is None:
 				if key not in allow_none_default:
-					print(f"Error: Missing required parameter: {key}.\n")
+					print(f"Error: Missing required parameter: {key}\n")
 					sys.exit()
 			params[key] = default
 
@@ -356,11 +356,11 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_half_bea
 
 	### initailize positions
 	if p.startBound:
-		stap_offset = 0.1
+		stap_offset = 0.01
 		if oxFiles is not None:
 			r = utils.initPositionsOxDNA(cadFile, oxFiles[0], oxFiles[1])[0]
 		else:
-			r = utils.initPositionsCaDNAno(cadFile)[0]
+			r = utils.initPositionsCaDNAno(cadFile, r12_helix=p.r12_eq)[0]
 		for bi in range(p.n_scaf,p.nbead):
 			r[bi] += stap_offset*ars.randUnitVec(rng=p.rng)
 		if p.reserveStap:
@@ -371,10 +371,13 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_half_bea
 	### initialize
 	molecules = np.ones(p.nbead,dtype=int)
 	types = np.ones(p.nbead,dtype=int)
-	size = np.ones(p.nbead,dtype=float)
-	hyb_status = np.zeros(p.nbead,dtype=float)
+	size = 2*np.ones(p.nbead,dtype=float)
+	hyb_status = np.zeros(p.nbead,dtype=int)
 	bonds = np.zeros((0,3),dtype=int)
 	angles = np.zeros((0,4),dtype=int)
+
+	### half bead adjustments (scaffold and first staple copy)
+	size[is_half_bead>0] = 1
 
 	### adjustments for staples
 	for ci in range(p.ncopy_stap):
@@ -392,10 +395,7 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_half_bea
 
 	### scaffold backbone bonds
 	for bi in range(p.n_scaf-1):
-		type = 1
-		atom1 = bi + 1
-		atom2 = bi + 2
-		bonds = np.append(bonds,[[type,atom1,atom2]],axis=0)
+		bonds = np.append(bonds,[[1,bi+1,bi+2]],axis=0)
 
 	### scaffold end-to-end bond
 	if p.circularScaf:
@@ -428,19 +428,12 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_half_bea
 				hyb_status[comp] += min_size
 
 	### half bonds
-	for bi in range(p.n_scaf):
+	for bi in range(p.nbead):
 		if len(complements[bi]) == 2 and hyb_status[bi] == 2:
 			type = p.nlevel_U + 3
 			atom1 = complements[bi][0] + 1
 			atom2 = complements[bi][1] + 1
 			bonds = np.append(bonds,[[type,atom1,atom2]],axis=0)
-	for ci in range(p.ncopy_stap):
-		for obi in range(p.n_scaf,p.n_ori):
-			if len(complements[obi]) == 2 and hyb_status[obi] == 2:
-				type = p.nlevel_U + 3
-				atom1 = complements[obi][0] + ci*p.n_stap + 1
-				atom2 = complements[obi][1] + ci*p.n_stap + 1
-				bonds = np.append(bonds,[[type,atom1,atom2]],axis=0)
 
 	### angles
 	nangle = 0
@@ -492,10 +485,7 @@ def composeGeoVis(outSimFold, strands, backbone_neighbors, r, p):
 
 	### scaffold backbone bonds
 	for bi in range(p.n_scaf-1):
-		type = 1
-		atom1 = bi + 1
-		atom2 = bi + 2
-		bonds = np.append(bonds,[[type,atom1,atom2]],axis=0)
+		bonds = np.append(bonds,[[1,bi+1,bi+2]],axis=0)
 
 	### scaffold end-to-end bond
 	if p.circularScaf:
@@ -534,7 +524,7 @@ def writeInput(outSimFold, strands, complements, is_half_bead, nhyb, nangle, p):
 	k_theta_crossover		= 38	# kcal/mol/rad2	- bending constant for crossovers
 	comm_cut				= 7		# nm			- communication cutoff
 	U_barrier_comm			= 10	# kcal/mol		- energy barrier to exceeding communication cutoff
-	F_forceBind				= 1		# kcal/mol/nm	- force to apply for forced binding
+	F_forceBind				= 0		# kcal/mol/nm	- force to apply for forced binding
 
 	### calculated parameters
 	r12_cut_WCA = p.sigma*(2**(1/6))	# nm		- pairwise interaction force cutoff
@@ -548,7 +538,6 @@ def writeInput(outSimFold, strands, complements, is_half_bead, nhyb, nangle, p):
 	### adjust comm_cut for forced binding
 	if p.forceBind:
 		comm_cut = int(np.sqrt(3)*p.dbox+1)
-		r12_cut_react_bondHyb = comm_cut
 
 	### calculate hybridization levels
 	if p.nlevel_U > 1:
@@ -585,7 +574,7 @@ def writeInput(outSimFold, strands, complements, is_half_bead, nhyb, nangle, p):
 		### read geometry data
 		f.write(
 			"\n## Geometry\n"
-			"fix extras      all property/atom i_size i_hyb_status i_is_crossover\n"
+			"fix extras      all property/atom i_size i_hyb_status i_is_crossover ghost yes\n"
 			"read_data       geometry.in fix extras NULL Extras &\n"
 			"                extra/bond/per/atom 10 &\n"
 			"                extra/angle/per/atom 10 &\n"
@@ -647,11 +636,9 @@ def writeInput(outSimFold, strands, complements, is_half_bead, nhyb, nangle, p):
 			"reset_timestep  0\n")
 
 		### reactions
-		f.write(
-			"\n## Reactions\n")
 		if not p.forceBind: f.write(
-		   f"fix             dna1 all dnafold/bond/pre {int(react_every_bondPre)} {r12_cut_react_bondPre:.2f} {btype_dummy_hyb} hyb_params.txt v_T\n")
-		f.write(
+			"\n## Reactions\n"
+		   f"fix             dna1 all dnafold/bond/pre {int(react_every_bondPre)} {r12_cut_react_bondPre:.2f} {btype_dummy_hyb} hyb_params.txt v_T\n"
 		   f"fix             dna2 all dnafold/bond/half {int(react_every_bondHalf)} {r12_cut_react_bondPre:.2f} {btype_dummy_hyb}\n"
 		   f"fix             dna3 all dnafold/bond/hyb {int(react_every_bondHyb)} {r12_cut_react_bondHyb:.2f} {btype_dummy_hyb} hyb_params.txt v_T\n"
 		   f"fix             dna4 scaf dnafold/angle/hyb {int(react_every_angleAct)} {dtheta_cut_react}\n"
@@ -690,7 +677,8 @@ def writeInput(outSimFold, strands, complements, is_half_bead, nhyb, nangle, p):
 			"compute         A2 all property/local atype aatom1 aatom2 aatom3\n"
 		   f"dump            A all local {int(p.dump_every)} dump_angles.dat index c_A1[*] c_A2[*]\n"
 		   f"dump            H all custom {int(p.dump_every)} dump_hyb_status.dat id i_size i_hyb_status\n"
-			"dump_modify     H sort id append yes\n")
+			"dump_modify     H sort id append yes\n"
+			"bond_write      3 1000 0.01 5 dump_bond.txt hybL1\n")
 
 		### output
 		f.write(
@@ -1087,6 +1075,7 @@ def getSequences(complements, is_half_bead, p):
 
 	### selecting scaffold from viral sequence
 	if useM13:
+		ars.checkFileExist(m13file, "m13")
 		with open(m13file) as f:
 			m13seq = f.readlines()[0]
 		ni = p.rng_seq.integers(len(m13seq)-nnt_scaf+1)
@@ -1393,6 +1382,100 @@ def getDeltaGtrend(T):
 	slope = 0.1384
 	intercept = -14.87
 	return slope*T + intercept
+
+
+################################################################################
+### Misbinding
+
+def coarsen_energy_matrix(E: np.ndarray) -> np.ndarray:
+	"""
+	Coarsen an NxM interaction energy matrix to ((N+1)//2, (M+1)//2).
+
+	Keeps beads at even indices (0, 2, ..., N-1) on each chain. Each
+	coarsened pair (a, b) — representing original position (2a, 2b) — is
+	assigned the lowest available energy from original pairs (i, j) with
+	|2a-i| <= 1 and |2b-j| <= 1, subject to each original energy being
+	used at most once.
+
+	Uses a greedy algorithm: process all original pairs in ascending energy
+	order; assign each to the unassigned candidate coarsened pair whose
+	private energy E[2a, 2b] is largest (maximising improvement).
+
+	Parameters
+	----------
+	E : np.ndarray, shape (N, M)
+		Pairwise interaction energy matrix. N and M must be odd.
+
+	Returns
+	-------
+	np.ndarray, shape ((N+1)//2, (M+1)//2)
+		Coarsened interaction energy matrix.
+	"""
+	E = np.asarray(E, dtype=float)
+	N, M = E.shape
+	if N % 2 == 0 or M % 2 == 0:
+		raise ValueError(f"N and M must be odd, got N={N}, M={M}")
+
+	An = (N + 1) // 2
+	Am = (M + 1) // 2
+
+	# Sort all pairs by energy ascending
+	flat_order = np.argsort(E, axis=None)
+	rows_sorted = flat_order // M
+	cols_sorted = flat_order % M
+
+	C = np.empty((An, Am))
+	assigned = np.zeros((An, Am), dtype=bool)
+	filled = 0
+	total = An * Am
+
+	for k in range(len(flat_order)):
+		if filled == total:
+			break
+
+		i = int(rows_sorted[k])
+		j = int(cols_sorted[k])
+
+		# Candidate rows for coarsened index a: 2a must be within 1 of i
+		if i % 2 == 0:
+			a_cands = (i // 2,)
+		else:
+			a_lo = (i - 1) // 2
+			a_hi = (i + 1) // 2
+			a_cands = (a_lo, a_hi) if a_hi < An else (a_lo,)
+
+		# Candidate columns for coarsened index b: 2b must be within 1 of j
+		if j % 2 == 0:
+			b_cands = (j // 2,)
+		else:
+			b_lo = (j - 1) // 2
+			b_hi = (j + 1) // 2
+			b_cands = (b_lo, b_hi) if b_hi < Am else (b_lo,)
+
+		# Among unassigned candidates, pick the one with the highest private
+		# energy E[2a, 2b] — this maximises the savings from the assignment.
+		best_a = best_b = -1
+		best_private = -np.inf
+		for a in a_cands:
+			for b in b_cands:
+				if not assigned[a, b]:
+					p = E[2 * a, 2 * b]
+					if p > best_private:
+						best_private = p
+						best_a, best_b = a, b
+
+		if best_a >= 0:
+			C[best_a, best_b] = E[i, j]
+			assigned[best_a, best_b] = True
+			filled += 1
+
+	# Any coarsened pair not yet assigned takes its private energy E[2a, 2b].
+	# By the ascending-sort invariant, this is already the minimum available.
+	if filled < total:
+		ua, ub = np.where(~assigned)
+		C[ua, ub] = E[2 * ua, 2 * ub]
+
+	return C
 
 
 ################################################################################

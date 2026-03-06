@@ -21,12 +21,12 @@ def main():
 
 	### get arguments
 	parser = argparse.ArgumentParser()
-	parser.add_argument('--copiesFile',		type=str,	default=None,	help='name of copies file (first column - simulation folder names)')
-	parser.add_argument('--simFold',		type=str,	default=None,	help='name of simulation folder, used if no copies file, defaults to current folder')
-	parser.add_argument('--nstep_skip',		type=float,	default=0,		help='number of recorded initial steps to skip')
-	parser.add_argument('--coarse_time',	type=int,	default=1,		help='coarse factor for time steps')
-	parser.add_argument('--nstep_max',		type=float,	default=0,		help='max number of recorded steps to use, excluding initial frame (0 for all)')
-	parser.add_argument('--saveFig',		type=int,	default=False,	help='whether to save pdf of figures')
+	parser.add_argument('--copiesFile',		type=str, default=None,		help='name of copies file (first column - simulation folder names)')
+	parser.add_argument('--simFold',		type=str, default=None,		help='name of simulation folder, used if no copies file, defaults to current folder')
+	parser.add_argument('--nstep-skip',		type=float, default=0,		help='number of recorded initial steps to skip')
+	parser.add_argument('--coarse-time',	type=int, default=1,		help='coarse factor for time steps')
+	parser.add_argument('--nstep-max',		type=float, default=0,		help='max number of recorded steps to use, excluding initial frame (0 for all)')
+	parser.add_argument('--saveFig',		action='store_true',		help='whether to save pdf of figures')
 
 	### set arguments
 	args = parser.parse_args()
@@ -45,8 +45,8 @@ def main():
 	simFolds, nsim = utils.getSimFolds(copiesFile, simFold)
 
 	### get pickled data
-	connFile = "analysis/connectivity_vars.pkl"
-	strands, complements, n_scaf, nbead = readConn(connFile)
+	connFile = simFolds[0] + "analysis/connectivity_vars.pkl"
+	strands, sizes, complements, n_scaf, nbead = readConn(connFile)
 
 	### determine whether to analyze kinetics
 	doKinetics = True
@@ -71,11 +71,11 @@ def main():
 
 		### analyze hybridizations
 		hybFile = simFolds[i] + "analysis/hyb_status.dat"; print()
-		hyb_status_allSim[i], used_every_indiv = utils.readHybStatus(hybFile, nstep_skip, coarse_time, nstep_max=nstep_use, getUsedEvery=True)
+		hyb_status_allSim[i], dstep_indiv = utils.readHybStatus(hybFile, sizes, nstep_skip, coarse_time, nstep_max=nstep_use, getDstep=True)
 
 		### check consistency of used step frequency
-		if i == 0: used_every = used_every_indiv
-		if used_every_indiv != used_every:
+		if i == 0: dstep = dstep_indiv
+		if dstep_indiv != dstep:
 			print("Error: inconsistent dump frequencies between simulation copies.")
 			sys.exit()
 
@@ -84,11 +84,11 @@ def main():
 
 	### plot native complement kinetics
 	if doKinetics:
-		plotKinetics(hyb_status_allSim, strands, n_scaf, used_every)
+		plotKinetics(hyb_status_allSim, strands, n_scaf, dstep)
 		if saveFig: plt.savefig("analysis/figures/kinetics_native.pdf")
 
 	### plot number of native complement scaffold hybridizations
-	plotNhyb(hyb_status_allSim, n_scaf, used_every)
+	plotNhyb(hyb_status_allSim, n_scaf, dstep)
 	if saveFig: plt.savefig("analysis/figures/n_hyb_native.pdf")
 
 	### display
@@ -99,7 +99,7 @@ def main():
 ### Plotters
 
 ### plot free staple kinetics
-def plotKinetics(hyb_status_allSim, strands, n_scaf, used_every):
+def plotKinetics(hyb_status_allSim, strands, n_scaf, dstep):
 	nsim = hyb_status_allSim.shape[0]
 	nstep = hyb_status_allSim.shape[1]
 
@@ -107,10 +107,10 @@ def plotKinetics(hyb_status_allSim, strands, n_scaf, used_every):
 	figLabel = "Kinetics"
 
 	### calculations
+	time = utils.getTime(nstep,dstep)
 	conc_avg, conc_sem, conc_min = calcKinetics(hyb_status_allSim, strands, n_scaf)
 	error_min = np.maximum(conc_avg - conc_sem, conc_min*np.ones(nstep))
 	error_max = conc_avg + conc_sem
-	time = utils.getTime(nstep, used_every)
 
 	### plot
 	ars.magicPlot()
@@ -125,7 +125,7 @@ def plotKinetics(hyb_status_allSim, strands, n_scaf, used_every):
 
 
 ### plot number of hybridizations
-def plotNhyb(hyb_status_allSim, n_scaf, used_every):
+def plotNhyb(hyb_status_allSim, n_scaf, dstep):
 	nsim = hyb_status_allSim.shape[0]
 	nstep = hyb_status_allSim.shape[1]
 
@@ -133,19 +133,19 @@ def plotNhyb(hyb_status_allSim, n_scaf, used_every):
 	figLabel = "N Hyb"
 
 	### calculations
+	time = utils.getTime(nstep, dstep)
 	n_hyb_avg, n_hyb_sem = calcNhyb(hyb_status_allSim, n_scaf)
 	error_min = n_hyb_avg - n_hyb_sem
 	error_max = n_hyb_avg + n_hyb_sem
-	time = utils.getTime(nstep, used_every)
 
 	### plot
 	ars.magicPlot()
 	plt.figure(figLabel)
 	plt.plot(time, n_hyb_avg, label='Mean')
 	if nsim > 1: plt.fill_between(time, error_min, error_max, alpha=0.3, label='SEM')
-	plt.axhline(y=n_scaf, color='k', linestyle='--', label='N\\textsubscript{scaffold}')
+	plt.axhline(y=n_scaf, color='k', linestyle='--', label='$N_{\\mathrm{scaffold}}$')
 	plt.xlabel("Time [s]")
-	plt.ylabel("N\\textsubscript{hyb}")
+	plt.ylabel('$N_{\\mathrm{hyb}}$')
 	plt.ylim(-n_scaf*0.05, n_scaf*1.05)
 	plt.title("Number of Scaffold Hybridizations")
 	plt.legend()
@@ -160,10 +160,11 @@ def readConn(connFile):
 	with open(connFile, 'rb') as f:
 		params = pickle.load(f)
 	strands = params['strands']
+	sizes = params['sizes']
 	complements = params['complements']
 	n_scaf = params['n_scaf']
 	nbead = params['nbead']
-	return strands, complements, n_scaf, nbead
+	return strands, sizes, complements, n_scaf, nbead
 
 
 ################################################################################

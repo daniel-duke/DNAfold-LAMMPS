@@ -26,21 +26,16 @@ def main():
 
 	### get arguments
 	parser = argparse.ArgumentParser()
-	parser.add_argument('--copiesFile',		type=str,	default=None,	help='name of copies file (first column - simulation folder names)')	
-	parser.add_argument('--simFold',		type=str,	default=None,	help='name of simulation folder, used if no copies file, defaults to current folder')
-	parser.add_argument('--geoFileName',	type=str,	default=None,	help='name of geometry file (default to geometry.in)')
-	parser.add_argument('--datFileName',	type=str,	default=None,	help='name of trajectory file (default to trajectory.dat)')
-	parser.add_argument('--bondsFileName',	type=str,	default=None,	help='name of bond dump file (default to dump_bonds.dat)')
-	parser.add_argument('--hybFileName',	type=str,	default=None,	help='name of trajectory file (default to hyb_params.txt)')
-	parser.add_argument('--nstep_skip',		type=float,	default=0,		help='number of recorded initial steps to skip')
-	parser.add_argument('--coarse_time',	type=int,	default=1,		help='coarse factor for time steps')
-	parser.add_argument('--nstep_max',		type=float,	default=0,		help='max number of recorded steps to use, excluding initial frame (0 for all)')
-	parser.add_argument('--scaf_shift',		type=int,	default=0,		help='if linear scaffold, bead shift for cut location (only stored, not used for calculation)')
-
-	### analysis parameters
-	center = 1						# what to place at center (1 for scaffold)
-	unwrap = True					# whether to unwrap by strands at boundary
-	bicolor = True					# whether to use only 2 colors (scaf and stap)
+	parser.add_argument('--copiesFile',		type=str, default=None,		help='name of copies file (first column - simulation folder names)')	
+	parser.add_argument('--simFold',		type=str, default=None,		help='name of simulation folder, used if no copies file, defaults to current folder')
+	parser.add_argument('--geoFileName',	type=str, default=None,		help='name of geometry file (default to geometry.in)')
+	parser.add_argument('--datFileName',	type=str, default=None,		help='name of trajectory file (default to trajectory.dat)')
+	parser.add_argument('--bondsFileName',	type=str, default=None,		help='name of bond dump file (default to dump_bonds.dat)')
+	parser.add_argument('--hybFileName',	type=str, default=None,		help='name of trajectory file (default to hyb_params.txt)')
+	parser.add_argument('--nstep-skip',		type=float, default=0,		help='number of recorded initial steps to skip')
+	parser.add_argument('--coarse-time',	type=int, default=1,		help='coarse factor for time steps')
+	parser.add_argument('--nstep-max',		type=float, default=0,		help='max number of recorded steps to use, excluding initial frame (0 for all)')
+	parser.add_argument('--scaf-shift',		type=int, default=0,		help='if linear scaffold, bead shift for cut location (only stored, not used for calculation)')
 
 	### set arguments
 	args = parser.parse_args()
@@ -92,15 +87,34 @@ def main():
 	if not circularScaf and scaf_shift == 0:
 		print("Flag: Detected linear scaffold, but using default scaffold cut location (make sure this is correct).")
 
-	### write conectivity vars
-	ars.createSafeFold("analysis")
-	outConnFile = "analysis/connectivity_vars.pkl"
-	writeConn(outConnFile, strands, sizes, bonds_backbone, complements, n_scaf, nbead, circularScaf, scaf_shift)
+	### copies analysis
+	if copiesFile is not None:
+
+		### create copies analysis folder
+		outFold = "analysis/"
+		ars.createSafeFold(outFold)
+
+		### write backend parameters
+		outBackFile = outFold + "backend_parameters.txt"
+		writeBackend(outBackFile, nstep_skip, coarse_time, nstep_max, scaf_shift)
+
+	### loop over simulations
+	for i in range(nsim):
+
+		### create individual analysis folder
+		outFold = simFolds[i] + "analysis/"
+		ars.createSafeFold(outFold)
+
+		### write connectivity vars
+		outConnFile = outFold + "connectivity_vars.pkl"
+		writeConn(outConnFile, strands, sizes, bonds_backbone, complements, n_scaf, nbead, circularScaf, scaf_shift)
 
 	### assemble data params
 	params = []
 	for i in range(nsim):
-		params.append((simFolds[i], datFileName, bondsFileName, strands, sizes, bonds_backbone, complements, btypes_hyb, n_scaf, nstep_skip, nstep_max, coarse_time, center, unwrap, bicolor))
+		params.append(( simFolds[i], datFileName, bondsFileName,
+						strands, sizes, bonds_backbone, complements, btypes_hyb,
+						n_scaf, nstep_skip, nstep_max, coarse_time ))
 
 	### run in parallel if multiple simulations
 	if nsim == 1:
@@ -112,28 +126,26 @@ def main():
 
 
 ### body of main function
-def submain(simFold, datFileName, bondsFileName, strands, sizes, bonds_backbone, complements, btypes_hyb, n_scaf, nstep_skip, nstep_max, coarse_time, center, unwrap, bicolor):
+def submain(simFold, datFileName, bondsFileName, strands, sizes, bonds_backbone, complements, btypes_hyb, n_scaf, nstep_skip, nstep_max, coarse_time):
 
 	### output files
-	outFold = simFold + "analysis/"
-	outDatFile = outFold + "trajectory_centered.dat"
-	outGeoVisFile = outFold + "geometry_vis.in"
-	outHybFile = outFold + "hyb_status.dat"
-
-	### create analysis folder
-	ars.createSafeFold(outFold)
+	outDatFile = simFold + "analysis/trajectory_centered.dat"
+	outGeoFile = simFold + "analysis/geometry_vis.in"
+	outHybFile = simFold + "analysis/hyb_status.dat"
 
 	### read trajectory
 	datFile = simFold + datFileName
-	points, _, dbox, used_every  = ars.readAtomDump(datFile, nstep_skip, coarse_time, nstep_max=nstep_max, getUsedEvery=True)
+	points, _, dbox, dstep  = ars.readAtomDump(datFile, nstep_skip, coarse_time, nstep_max=nstep_max, getDstep=True)
 
-	### manipulate trajectory
-	points_centered = ars.centerPointsMolecule(points, strands, dbox, center, unwrap)
-	colors = np.minimum(2,strands) if bicolor else strands
+	### center trajectory
+	points_centered = ars.centerPointsMolecule(points, strands, dbox, center=1, unwrap=True)
+
+	### define colors
+	colors = np.minimum(2,strands)
 
 	### write geometry and trajectory
-	ars.writeGeo(outGeoVisFile, dbox, points_centered[0], strands, colors, bonds_backbone)
-	writeAtomDump(outDatFile, dbox, points_centered, strands, used_every)
+	ars.writeGeo(outGeoFile, dbox, points_centered[0], strands, colors, bonds_backbone)
+	writeAtomDump(outDatFile, dbox, points_centered, strands, dstep)
 
 	### read bonds dump
 	bondsFile = simFold + bondsFileName
@@ -141,7 +153,7 @@ def submain(simFold, datFileName, bondsFileName, strands, sizes, bonds_backbone,
 
 	### hybridization analysis
 	hyb_status = calcHybStatus(bonds, dbox, n_scaf, sizes, complements, btypes_hyb)
-	writeHybStatus(outHybFile, hyb_status, used_every)
+	writeHybStatus(outHybFile, hyb_status, dstep)
 
 
 ################################################################################
@@ -235,6 +247,15 @@ def readHybParams(hybFile, nbead):
 	return complements, btypes_hyb
 
 
+### write backend parameters file
+def writeBackend(outBackFile, nstep_skip, coarse_time, nstep_max, scaf_shift):
+	with open(outBackFile, 'w') as f:
+		f.write(f"nstep_skip    {nstep_skip}\n")
+		f.write(f"coarse_time   {coarse_time}\n")
+		f.write(f"nstep_max     {nstep_max}\n")
+		f.write(f"scaf_shift    {scaf_shift}\n")
+
+
 ### write connectivity vars pickle file
 def writeConn(outConnFile, strands, sizes, bonds_backbone, complements, n_scaf, nbead, circularScaf, scaf_shift):
 	params = {}
@@ -251,7 +272,7 @@ def writeConn(outConnFile, strands, sizes, bonds_backbone, complements, n_scaf, 
 
 
 ### write lammps-style atom dump
-def writeAtomDump(outDatFile, dbox, points, col2s, dump_every):
+def writeAtomDump(outDatFile, dbox, points, col2s, dstep):
 	nstep = points.shape[0]
 	npoint = points.shape[1]
 	len_npoint = len(str(npoint))
@@ -259,7 +280,7 @@ def writeAtomDump(outDatFile, dbox, points, col2s, dump_every):
 	len_dbox = len(str(int(dbox/2)))
 	with open(outDatFile, 'w') as f:
 		for i in range(nstep):
-			f.write(f"ITEM: TIMESTEP\n{i*dump_every}\n")
+			f.write(f"ITEM: TIMESTEP\n{i*dstep}\n")
 			f.write(f"ITEM: NUMBER OF ATOMS\n{npoint}\n")
 			f.write(f"ITEM: BOX BOUNDS pp pp pp\n")
 			f.write(f"-{dbox/2:{len_dbox+3}.2f} {dbox/2:{len_dbox+3}.2f} xlo xhi\n")
@@ -275,12 +296,12 @@ def writeAtomDump(outDatFile, dbox, points, col2s, dump_every):
 
 
 ### write hybridization status file
-def writeHybStatus(outHybFile, hyb_status, dump_every):
+def writeHybStatus(outHybFile, hyb_status, dstep):
 	nstep = hyb_status.shape[0]
 	nbead = hyb_status.shape[1]
 	with open(outHybFile, 'w') as f:
 		for i in range(nstep):
-			f.write(f"TIMESTEP {i*dump_every}\n")
+			f.write(f"TIMESTEP {i*dstep}\n")
 			for j in range(nbead):
 				f.write(f"{j+1} {int(hyb_status[i,j,0])} {int(hyb_status[i,j,1])} {hyb_status[i,j,2]:0.2f}\n")
 

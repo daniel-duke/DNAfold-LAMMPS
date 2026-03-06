@@ -1,13 +1,6 @@
 import armament as ars
 import utils
 import argparse
-from ovito import scene
-from ovito.io import import_file
-from ovito.vis import Viewport, SimulationCellVis
-from ovito.modifiers import LoadTrajectoryModifier
-from ovito.modifiers import ComputePropertyModifier
-from ovito.modifiers import ColorCodingModifier
-from ovito.modifiers import DeleteSelectedModifier
 import matplotlib.pyplot as plt
 import numpy as np
 import pickle
@@ -33,43 +26,38 @@ def main():
 
 	### get arguments
 	parser = argparse.ArgumentParser()
-	parser.add_argument('--copiesFile',			type=str,	default=None,	help='name of copies file (first column - simulation folder names)')	
-	parser.add_argument('--simFold',			type=str,	default=None,	help='name of simulation folder, used if no copies file, defaults to current folder')
-	parser.add_argument('--cadFile',			type=str,	required=True,	help='name of caDNAno file, for initializimg positions')
-	parser.add_argument('--topFile',			type=str, 	default=None,	help='if using oxdna positions, name of topology file')
-	parser.add_argument('--confFile',			type=str, 	default=None,	help='if using oxdna positions, name of conformation file')
-	parser.add_argument('--nstep_max',			type=float,	default=0,		help='max number of extracted steps to use, excluding initial frame (0 for all)')
-	parser.add_argument('--includeMis',			type=int,	default=False,	help='whether to count misbonds as hybridizations')
-	parser.add_argument('--writeIndiv',			type=int,	default=False,	help='whether to write individual hybridization trajectories')
-	parser.add_argument('--time_avg_type',		type=str,	default='max',	help='how to merge individual bead hyb times for each staple (indiv, avg, max, min)')
-	parser.add_argument('--status_avg_type',	type=str,	default='min',	help='how to merge individual bead hyb status for each staple (indiv, avg, max, min)')
+	parser.add_argument('--copiesFile',			type=str, default=None,		help='name of copies file (first column - simulation folder names)')	
+	parser.add_argument('--simFold',			type=str, default=None,		help='name of simulation folder, used if no copies file, defaults to current folder')
+	parser.add_argument('--cadFile',			type=str, default=None,		help='if using cadnano positions, name of caDNAno file')
+	parser.add_argument('--oxFiles',			type=str, nargs=2,			help='if using oxdna positions, name of topology and configuration files')
+	parser.add_argument('--geoFile',			type=str, default=None,		help='if using lammps positions, name of geometry file')
+	parser.add_argument('--nstep-max',			type=float, default=0,		help='max number of extracted steps to use, excluding initial frame (0 for all)')
+	parser.add_argument('--includeMis',			action='store_true',		help='whether to count misbonds as hybridizations')
+	parser.add_argument('--writeIndiv',			action='store_true',		help='whether to write individual hybridization trajectories')
+	parser.add_argument('--time-avg-type',		type=str, default='max',	help='how to merge individual bead hyb times for each staple (indiv, avg, max, min)')
+	parser.add_argument('--status-avg-type',	type=str, default='min',	help='how to merge individual bead hyb status for each staple (indiv, avg, max, min)')
+	parser.add_argument('--noOvito',			action='store_true',		help='whether to write ovito session state file')
 
 	### set arguments
 	args = parser.parse_args()
 	copiesFile = args.copiesFile
 	simFold = args.simFold
 	cadFile = args.cadFile
-	topFile = args.topFile
-	confFile = args.confFile
+	oxFiles = args.oxFiles
+	geoFile = args.geoFile
 	nstep_max = int(args.nstep_max)
 	includeMis = args.includeMis
 	writeIndiv = args.writeIndiv
 	time_avg_type = args.time_avg_type
 	status_avg_type = args.status_avg_type
+	noOvito = args.noOvito
 
 	### interpret input
 	if copiesFile is None:
 		writeIndiv = True
 
-	### check on oxDNA files
-	if topFile is not None and confFile is not None:
-		position_src = 'oxdna'
-	else:
-		position_src = 'cadnano'
-		if topFile is not None:
-			print("Flag: oxDNA topology file provided without configuration file, using caDNAno positions.")
-		if confFile is not None:
-			print("Flag: oxDNA configuration file provided without topology file, using caDNAno positions.")
+	### check position source
+	source_r = utils.getPositionSource(cadFile, oxFiles, geoFile)
 
 
 ################################################################################
@@ -79,14 +67,18 @@ def main():
 	simFolds, nsim = utils.getSimFolds(copiesFile, simFold)
 
 	### get pickled data
-	connFile = "analysis/connectivity_vars.pkl"
+	connFile = simFolds[0] + "analysis/connectivity_vars.pkl"
 	strands, sizes, bonds_backbone, complements, n_scaf, nbead, scaf_shift = readConn(connFile)
 
-	### prepare position data
-	if position_src == 'cadnano':
+	### get position data
+	if source_r == 'cadnano':
 		r = utils.initPositionsCaDNAno(cadFile, scaf_shift)[0]
-	if position_src == 'oxdna':
-		r = utils.initPositionsOxDNA(cadFile, topFile, confFile, scaf_shift)[0]
+	elif source_r == 'oxdna':
+		r = utils.initPositionsOxDNA(cadFile, oxFiles[0], oxFiles[1], scaf_shift)[0]
+	elif source_r == 'lammps':
+		r = ars.readGeo(geoFile)[0]
+
+	### prepare position data
 	dbox3 = prepGeoData(r)
 
 	### get minimum number of steps
@@ -103,14 +95,14 @@ def main():
 	### initialize
 	hyb_status_allSim = np.zeros((nsim,nstep_use,n_scaf))
 	first_hyb_times_scaled_allSim = np.zeros((nsim,n_scaf))
-	consistentUsedEvery = True
+	consistentDstep = True
 
 	### loop over simulations
 	for i in range(nsim):
 
 		### analyze hybridizations
 		hybFile = simFolds[i] + "analysis/hyb_status.dat"; print()
-		hyb_status_allSim[i], used_every_indiv = utils.readHybStatus(hybFile, sizes, nstep_max=nstep_use, n_read=n_scaf, includeMis=includeMis, getUsedEvery=True)
+		hyb_status_allSim[i], dstep_indiv = utils.readHybStatus(hybFile, sizes, nstep_max=nstep_use, n_read=n_scaf, includeMis=includeMis, getDstep=True)
 		first_hyb_times_scaled_allSim[i] = utils.calcFirstHybTimes(hyb_status_allSim[i], n_scaf)
 		
 		### adjustments for beads with no complements
@@ -118,26 +110,33 @@ def main():
 			hyb_status_allSim[i,:,is_noCompScaf] = -1
 			first_hyb_times_scaled_allSim[i,is_noCompScaf] = -1
 
-		### check consistency of used step frequency
-		if i == 0: used_every = used_every_indiv
-		if used_every_indiv != used_every:
+		### check consistency of step frequency
+		if i == 0: dstep = dstep_indiv
+		if dstep_indiv != dstep:
 			print("Flag: inconsistent dump frequencies between simulation copies, not analyzing averaged data.")
-			consistentUsedEvery = False
+			consistentDstep = False
 
 		### write individual simulation files
 		if writeIndiv:
+
+			### output files
 			outGeoFile = simFolds[i] + "analysis/hyb_times_geometry.in"
 			outDatFile = simFolds[i] + "analysis/hyb_times_trajectory.dat"
 			ovitoFile = simFolds[i] + "analysis/vis_hyb_times.ovito"
 
+			### calculate individual data
 			colors = propScafToStap(first_hyb_times_scaled_allSim[i], complements, strands, time_avg_type)
 			ars.writeGeo(outGeoFile, dbox3, r, types=strands, charges=colors, bonds=bonds_backbone)
 			colors = propScafToStap(hyb_status_allSim[i], complements, strands, status_avg_type)
-			writeAtomDump(outDatFile, dbox3, r, colors, used_every_indiv)
-			writeOvito(ovitoFile, outGeoFile, outDatFile)
+
+			### write output
+			writeAtomDump(outDatFile, dbox3, r, colors, dstep_indiv)
+			if not noOvito: writeOvito(ovitoFile, outGeoFile, outDatFile)
 
 	### averaged hybridization times
-	if nsim > 1 and consistentUsedEvery:
+	if nsim > 1 and consistentDstep:
+
+		### output files
 		outGeoFile = "analysis/hyb_times_geometry.in"
 		outDatFile = "analysis/hyb_times_trajectory.dat"
 		ovitoFile = "analysis/vis_hyb_times.ovito"
@@ -147,15 +146,17 @@ def main():
 		colors = propScafToStap(first_hyb_times_scaled_avg, complements, strands, time_avg_type)
 		ars.writeGeo(outGeoFile, dbox3, r, types=strands, charges=colors, bonds=bonds_backbone)
 		colors = propScafToStap(hyb_status_avg, complements, strands, status_avg_type)
-		writeAtomDump(outDatFile, dbox3, r, colors, used_every)
-		writeOvito(ovitoFile, outGeoFile, outDatFile)
+
+		### write output
+		writeAtomDump(outDatFile, dbox3, r, colors, dstep)
+		if not noOvito: writeOvito(ovitoFile, outGeoFile, outDatFile)
 
 
 ################################################################################
 ### File Handlers
 
 ### write lammps-style trajectory for stationairy points with changing colors
-def writeAtomDump(outDatFile, dbox3, r, colors, dump_every):
+def writeAtomDump(outDatFile, dbox3, r, colors, dstep):
 	nstep = colors.shape[0]
 	npoint = r.shape[0]
 	len_npoint = len(str(npoint))
@@ -163,7 +164,7 @@ def writeAtomDump(outDatFile, dbox3, r, colors, dump_every):
 	len_dbox3 = len(str(int(max(dbox3)/2)))
 	with open(outDatFile,'w') as f:
 		for i in range(nstep):
-			f.write(f"ITEM: TIMESTEP\n{i*dump_every}\n")
+			f.write(f"ITEM: TIMESTEP\n{i*dstep}\n")
 			f.write(f"ITEM: NUMBER OF ATOMS\n{npoint}\n")
 			f.write(f"ITEM: BOX BOUNDS pp pp pp\n")
 			f.write(f"-{dbox3[0]/2:<{len_dbox3+3}.2f} {dbox3[0]/2:<{len_dbox3+3}.2f} xlo xhi\n")
@@ -180,6 +181,14 @@ def writeAtomDump(outDatFile, dbox3, r, colors, dump_every):
 
 ### write session state ovito file that visualizes the geometry
 def writeOvito(ovitoFile, outGeoFile, outDatFile):
+
+	### import ovito
+	from ovito import scene
+	from ovito.io import import_file
+	from ovito.modifiers import LoadTrajectoryModifier
+	from ovito.modifiers import ComputePropertyModifier
+	from ovito.modifiers import ColorCodingModifier
+	from ovito.modifiers import DeleteSelectedModifier
 
 	### set colors
 	scaf_default_color = ars.getColor('purple')
