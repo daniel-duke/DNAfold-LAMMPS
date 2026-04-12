@@ -271,7 +271,7 @@ def plotCrystallinity(Crys_allSim, dstep, cmap_type, cmin, cmax):
 		colors = [ ars.soften(c,0.8) for c in colors ]
 
 	### configure plot
-	ars.magicPlot()
+	ars.magicPlot(pubReady=True)
 	plt.figure("Crys")
 	plt.xlabel("Time [$s$]")
 	plt.ylabel("Crystallinity")

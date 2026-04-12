@@ -64,9 +64,9 @@ def main():
 		scaf_shift		= 0			# int		- if linear scaffold, bead shift for cut location (3' end chasing 5' end)
 		forceBind		= False		# bool		- whether to force hybridization (not applied if >1 staple copies)
 		startBound		= False		# bool		- whether to start at caDNAno positions
-		seqDepHyb		= False		# bool		- whether to use sequence dependent hybridization energies
-		misbinding		= False		# bool		- whether to include misbinding (only scaf-stap currently)
-		nlevel_U		= 1			# int		- number of hybridization energy levels (bond types)
+		seqDepHyb		= True		# bool		- whether to use sequence dependent hybridization energies
+		misbinding		= True		# bool		- whether to include misbinding (only scaf-stap currently)
+		nlevel_U		= 6			# int		- number of hybridization energy levels (bond types)
 		npoint_T		= 1			# int		- number of points for hybridization energy vs temperature line (for each bead pair)
 
 		### get input files
@@ -1172,6 +1172,10 @@ def calcInteractions(seqs, strands, complements, is_half_bead, T, p):
 	### calculate lowest temperature
 	T_min = min([p.T_init, p.T_final])
 
+	### for misbinding
+	if p.seqDepHyb and p.misbinding:
+		deltaGs = calcDeltaGmisAll(seqs, strands, modelDNA, mfe, p)
+
 	### loop over scaffold beads
 	for i in range(p.n_scaf):
 
@@ -1181,8 +1185,7 @@ def calcInteractions(seqs, strands, complements, is_half_bead, T, p):
 			### any scaffold/staple pair
 			if p.misbinding:
 				for j in range(p.n_scaf, p.nbead):
-					deltaG = calcDeltaGmis(seqs[i], seqs[j], modelDNA, mfe)
-					U = estimateUhyb(deltaG, p.r12_cut_hyb, T, fsolve)
+					U = estimateUhyb(deltaGs[i,j], p.r12_cut_hyb, T, fsolve)
 					if U >= p.U_mis_min:
 						U_all[i,j] = U
 					elif U >= p.U_hyb_min and j in complements[i] and T == T_min:
@@ -1386,6 +1389,42 @@ def getDeltaGtrend(T):
 
 ################################################################################
 ### Misbinding
+
+def calcDeltaGmisAll(seqs, strands, model, mfe, p):
+
+	deltaGs = np.zeros((p.n_scaf,p.nbead))
+
+	### loop over staples
+	bi_start = p.n_scaf
+	for si in range(1,p.nstrand):
+
+		### find bead indices of staple
+		bi_end = bi_start
+		while bi_end < p.nbead and strands[bi_end] == strands[bi_start]:
+			bi_end += 1
+
+		### number of beads in staple
+		n_staple = bi_end-bi_start
+
+		### interaction matrix
+		E = np.zeros((p.n_scaf*2-1,n_staple*2-1))
+		for i in range(p.n_scaf):
+			for j in range(n_staple):
+				E[i*2,j*2] = calcDeltaGmis(seqs[i],seqs[j],model,mfe)
+		for i in range(p.n_scaf-1):
+			for j in range(n_staple-1):
+				seq1 = seqs[i][4:] + seqs[i][:4]
+				seq2 = seqs[j][4:] + seqs[j][:4]
+				E[i*2+1,j*2+1] = calcDeltaGmis(seq1,seq2,model,mfe)
+
+		### coarsen
+		E = coarsen_energy_matrix(E)
+		deltaGs[:,bi_start:bi_end] = E
+		bi_start = bi_end+1
+
+	### result
+	return deltaGs
+
 
 def coarsen_energy_matrix(E: np.ndarray) -> np.ndarray:
 	"""
