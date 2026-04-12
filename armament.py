@@ -717,7 +717,6 @@ def magicPlot(pubReady=False, useTex=False):
 	}
 	plt.rcParams.update(params)
 
-
 ### get softened version of color
 def soften(color, alpha):
 	rgb = np.array(to_rgb(color))
@@ -952,6 +951,13 @@ def plotDists(As, X=None, title=None, figLabel='auto', Xlim='auto', Ylim='auto',
 		plt.ylabel(Ylabel)
 	if title is not None:
 		plt.title(title)
+
+
+### get softened version of color
+def soften(color, alpha):
+	rgb = np.array(to_rgb(color))
+	rgb_soft = alpha * rgb + (1 - alpha)
+	return tuple(rgb_soft)
 
 
 ### plot a nice histogram

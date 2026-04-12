@@ -1420,7 +1420,7 @@ def calcDeltaGmisAll(seqs, strands, model, mfe, p):
 		### coarsen
 		E = coarsen_energy_matrix(E)
 		deltaGs[:,bi_start:bi_end] = E
-		bi_start = bi_end+1
+		bi_start = bi_end+1x
 
 	### result
 	return deltaGs
