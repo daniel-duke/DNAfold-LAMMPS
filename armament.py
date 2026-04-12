@@ -703,6 +703,7 @@ def magicPlot(pubReady=False, useTex=False):
 	### set default magic settings
 	params = {
 		'figure.figsize'	: '8,6',
+<<<<<<< Updated upstream
 		'font.family'		: font,
 		'text.usetex'		: useTex,
 		'errorbar.capsize'	: 3,
@@ -722,6 +723,35 @@ def soften(color, alpha):
 	rgb = np.array(to_rgb(color))
 	rgb_soft = alpha * rgb + (1 - alpha)
 	return tuple(rgb_soft)
+=======
+		'font.family'		: 'Helvetica',
+		'text.usetex'		: False,
+		'errorbar.capsize'	: 3,
+		'lines.markersize'	: 6,
+		'legend.fontsize'	: 14,
+		'xtick.labelsize'	: 14,
+		'ytick.labelsize'	: 14,
+		'axes.labelsize'	: 14,
+		'axes.titlesize'	: 16,
+		'axes.axisbelow'	: True
+	}
+	plt.rcParams.update(params)
+
+	### set default magic settings
+	paramsPub = {
+		'figure.figsize'	: '8,6',
+		'font.family'		: 'Helvetica',
+		'text.usetex'		: False,
+		'errorbar.capsize'	: 3,
+		'lines.markersize'	: 6,
+		'legend.fontsize'	: 18,
+		'xtick.labelsize'	: 18,
+		'ytick.labelsize'	: 18,
+		'axes.labelsize'	: 18,
+		'axes.titlesize'	: 20,
+		'axes.axisbelow'	: True
+	}
+>>>>>>> Stashed changes
 
 
 ### plot a some nice points
@@ -951,6 +981,13 @@ def plotDists(As, X=None, title=None, figLabel='auto', Xlim='auto', Ylim='auto',
 		plt.ylabel(Ylabel)
 	if title is not None:
 		plt.title(title)
+
+
+### get softened version of color
+def soften(color, alpha):
+	rgb = np.array(to_rgb(color))
+	rgb_soft = alpha * rgb + (1 - alpha)
+	return tuple(rgb_soft)
 
 
 ### get softened version of color
