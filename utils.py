@@ -190,9 +190,9 @@ def readTop(topFile):
 def readHybStatus(hybFile, sizes, nstep_skip=0, coarse_time=1, nstep_max='all', **kwargs):
 
 	### added keyword args
-	n_read			= 'all'		if 'n_read' not in kwargs else kwargs['n_read']
-	includeMis		= False		if 'includeMis' not in kwargs else kwargs['includeMis']
-	getDstep		= False		if 'getDstep' not in kwargs else kwargs['getDstep']
+	n_read				= 'all'		if 'n_read' not in kwargs else kwargs['n_read']
+	includeMis			= False		if 'includeMis' not in kwargs else kwargs['includeMis']
+	getStepsPerFrame	= False		if 'getStepsPerFrame' not in kwargs else kwargs['getStepsPerFrame']
 	
 	### load hyb status file
 	print("Loading hybridization status...")
@@ -205,7 +205,10 @@ def readHybStatus(hybFile, sizes, nstep_skip=0, coarse_time=1, nstep_max='all', 
 	nbead = 0
 	while ars.isnumber(content[nbead+1].split()[0]):
 		nbead += 1
-	dstep = int(content[nbead+1].split()[1])
+	if len(content) > nbead+1:
+		steps_per_frame = int(content[nbead+1].split()[1]) - int(content[0].split()[1])
+	else:
+		steps_per_frame = 0
 	nstep_recorded = int(len(content)/(nbead+1))
 	nstep_trimmed = int((nstep_recorded-nstep_skip-1)/coarse_time)+1
 	if nstep_trimmed <= 0:
@@ -214,9 +217,9 @@ def readHybStatus(hybFile, sizes, nstep_skip=0, coarse_time=1, nstep_max='all', 
 
 	### interpret input
 	if isinstance(nstep_max, str) and nstep_max == 'all':
-		nstep_used = nstep_trimmed
+		nstep_use = nstep_trimmed
 	elif ars.isinteger(nstep_max):
-		nstep_used = min([nstep_max,nstep_trimmed])
+		nstep_use = min([nstep_max,nstep_trimmed])
 	else:
 		print("Error: Cannot read hybridization status - max number of steps must be 'all' or integer.\n")
 		sys.exit()
@@ -230,13 +233,13 @@ def readHybStatus(hybFile, sizes, nstep_skip=0, coarse_time=1, nstep_max='all', 
 		sys.exit()
 
 	### report step counts
-	print("{:1.2e} steps in simulation".format(nstep_recorded*dstep))
-	print("{:1.2e} steps recorded".format(nstep_recorded))
-	print("{:1.2e} steps used".format(nstep_used))
+	print("{:1.2e} steps in simulation".format(nstep_recorded*steps_per_frame))
+	print("{:1.2e} steps in trajectory".format(nstep_recorded))
+	print("{:1.2e} steps for analysis".format(nstep_use))
 
 	### read data
-	hyb_status = np.zeros((nstep_used,n_read))
-	for i in range(nstep_used):
+	hyb_status = np.zeros((nstep_use,n_read))
+	for i in range(nstep_use):
 		for j in range(n_read):
 			line = content[(nbead+1)*(nstep_skip+i*coarse_time)+1+j].split()
 			if int(line[1]) == sizes[j]:
@@ -248,25 +251,47 @@ def readHybStatus(hybFile, sizes, nstep_skip=0, coarse_time=1, nstep_max='all', 
 
 	### result
 	output = [ hyb_status ]
-	if getDstep: output.append(dstep*coarse_time)
+	if getStepsPerFrame: output.append(steps_per_frame*coarse_time)
 	if len(output) == 1: output = output[0]
 	return output
 
 
-### extract dump frequency from hyb status file
-def getDstepHyb(hybFile):
-	ars.checkFileExist(hybFile, "hybridization status")
-	with open(hybFile, 'r') as f:
-		content = f.readlines()
+### extract steps per frame from hyb status file
+def getStepsPerFrameHyb(hybFile, coarse_time=1):
+    ars.checkFileExist(hybFile, "hybridization status")
+    with open(hybFile, 'r') as f:
+        next(f)  # skip line 0
+        for line in f:
+            if not ars.isnumber(line.split()[0]):
+                steps_per_frame = int(line.split()[1])
+                break
+    return steps_per_frame*coarse_time
 
-	### extract metadata
-	nbead = 0
-	while ars.isnumber(content[nbead+1].split()[0]):
-		nbead += 1
-	dstep = int(content[nbead+1].split()[1])
 
-	### results
-	return dstep
+### get steps per frame from batch of simulations (throwing error if inconsistent)
+def checkStepsPerFrameSame(simFolds, datFileName, coarse_time=1, requireSame=True, isHyb=False):
+	nsim = len(simFolds)
+
+	### set steps per frame function
+	getStepsPerFrame = ars.getStepsPerFrame
+	if isHyb: getStepsPerFrame = getStepsPerFrameHyb
+
+	### get reference steps per frame
+	datFile = simFolds[0] + datFileName
+	steps_per_frame = getStepsPerFrame(datFile, coarse_time)
+
+	### check consistency
+	for i in range(1, nsim):
+		datFile = simFolds[i] + datFileName
+		if getStepsPerFrame(datFile, coarse_time) != steps_per_frame:
+			if not requireSame:
+				steps_per_frame = 0
+			else:
+				print("Error: Inconsistent steps per frame.\n")
+				sys.exit()
+
+	### result
+	return steps_per_frame
 
 
 ### prepare basic DNAfold ovito scene
@@ -407,7 +432,7 @@ def calcMeanStructure(points, indices='all', max_iter=100, tol=1e-6):
 
 	### interpret input
 	if isinstance(indices, str) and indices == 'all':
-		indices = np.arange(len(r_real))
+		indices = np.arange(len(points[0]))
 	elif ars.isinteger(indices):
 		indices = np.arange(indices)
 	elif not ars.isarray(indices) or not ars.isinteger(indices[0]):
@@ -682,13 +707,13 @@ def initPositionsOxDNA(cadFile, topFile, confFile, scaf_shift=0):
 
 
 ### simulation time step in seconds
-def getTimeStep(dstep, dt=0.01, scale=5200):
-	return dstep*dt*scale*1E-9
+def getTimeStep(steps_per_frame, dt=0.01, scale=5200):
+	return steps_per_frame*dt*scale*1E-9
 
 
 ### simulation time array in seconds
-def getTime(nstep, dstep, dt=0.01, scale=5200):
-	return np.arange(nstep)*dstep*dt*scale*1E-9
+def getTime(nstep, steps_per_frame, dt=0.01, scale=5200):
+	return np.arange(nstep)*steps_per_frame*dt*scale*1E-9
 
 
 ################################################################################

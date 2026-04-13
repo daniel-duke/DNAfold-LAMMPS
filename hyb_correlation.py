@@ -52,7 +52,7 @@ def main():
 	parser.add_argument('--tail',			type=float, default=0,			help='time (in seconds) at end of simulation to use for calculating final product quality (defaults to last step)')
 	parser.add_argument('--corr-var',		type=str, default='final_S',	help='what to correlate with the strands (final_S, final_n_hyb)')
 	parser.add_argument('--corr-type',		type=str, default='hyb_last',	help='how to average correlation across strand (hyb_avg, hyb_first, hyb_last, corr_avg, corr_max')
-	parser.add_argument('--values-report',	type=str, default=None,			help='what staple results to report (none, staple, corr, all)')
+	parser.add_argument('--report',			type=str, default=None,			help='what staple results to report (staple, corr, all)')
 	parser.add_argument('--doML',			action='store_true',			help='whether to attempt using machine learning to uncover correlations')
 	parser.add_argument('--noOvito',		action='store_true',			help='whether to write ovito session state file')
 
@@ -69,16 +69,18 @@ def main():
 	tail = args.tail
 	corr_var = args.corr_var
 	corr_type = args.corr_type
-	values_report = args.values_report
+	report = args.report
 	doML = args.doML
 	noOvito = args.noOvito
+	paramFlag = False
 
 	### check arguments
-	if not loadResults and copiesFile is None:
+	if copiesFile is None and not loadResults:
 		print("Error: Copies file required if not loading results.")
 		sys.exit()
 	if tail == parser.get_default('tail'):
 		print("Flag: Using default tail (last step only), which may not be ideal.")
+		paramFlag = True
 
 	### check position source
 	source_r = utils.getPositionSource(cadFile, oxFiles, geoFile)
@@ -100,6 +102,9 @@ def main():
 		connFile = simFolds[0] + "analysis/connectivity_vars.pkl"
 		strands, sizes, bonds_backbone, complements, n_scaf, nbead, scaf_shift = readConn(connFile)
 
+		### check steps per frame consistency
+		steps_per_frame = utils.checkStepsPerFrameSame(simFolds, "analysis/hyb_status.dat", isHyb=True)
+
 		### get minimum number of steps
 		nstep_allSim = np.zeros(nsim,dtype=int)
 		for i in range(nsim):
@@ -116,7 +121,7 @@ def main():
 
 			### calculate hyb times
 			hybFile = simFolds[i] + "analysis/hyb_status.dat"; print()
-			hyb_status, dstep_indiv = utils.readHybStatus(hybFile, sizes, nstep_skip, coarse_time, nstep_max=nstep_use, n_read=n_scaf, getDstep=True)
+			hyb_status = utils.readHybStatus(hybFile, sizes, nstep_skip, coarse_time, nstep_max=nstep_use, n_read=n_scaf)
 			first_hyb_times_scaled_allSim[i] = utils.calcFirstHybTimes(hyb_status, n_scaf)
 			n_hyb_frac_allSim[i] = np.sum(hyb_status==1,axis=1)/n_scaf
 
@@ -125,20 +130,14 @@ def main():
 			points, _, dbox = ars.readAtomDump(datFile, nstep_skip, coarse_time, bdis=list(range(1,n_scaf+1)), nstep_max=nstep_use)
 			S_allSim[i] = utils.calcCrystallinity(points, dbox)
 
-			### check consistency of step frequency
-			if i == 0: dstep = dstep_indiv
-			if dstep_indiv != dstep:
-				print("Error: inconsistent dump frequencies between simulation copies, not analyzing averaged data.\n")
-				sys.exit()
-
 		### store results
 		with open(resFile, 'wb') as f:
-			pickle.dump([first_hyb_times_scaled_allSim, n_hyb_frac_allSim, S_allSim, strands, bonds_backbone, complements, n_scaf, scaf_shift, dstep], f)
+			pickle.dump([first_hyb_times_scaled_allSim, n_hyb_frac_allSim, S_allSim, strands, bonds_backbone, complements, n_scaf, scaf_shift, steps_per_frame], f)
 
 	### load results
 	else:
 		cucumber = ars.unpickle(resFile, [2,2,2,1,2,2,0,0,0])
-		[first_hyb_times_scaled_allSim, n_hyb_frac_allSim, S_allSim, strands, bonds_backbone, complements, n_scaf, scaf_shift, dstep] = cucumber
+		[first_hyb_times_scaled_allSim, n_hyb_frac_allSim, S_allSim, strands, bonds_backbone, complements, n_scaf, scaf_shift, steps_per_frame] = cucumber
 
 		### trim steps
 		nstep_pkl = S_allSim.shape[1]
@@ -152,14 +151,14 @@ def main():
 ### Results
 
 	### print simulation length
-	print(f"\nSimulation length: {nstep_use*utils.getTimeStep(dstep):.2f} seconds")
+	print(f"\nSimulation length: {nstep_use*utils.getTimeStep(steps_per_frame):.2f} seconds")
 
 	### select product quality variable for hybridization correlation
-	nstep_tail = nstep_use - (int(tail/utils.getTimeStep(dstep))+1)
+	nstep_skip = max([0, nstep_use - (int(tail/utils.getTimeStep(steps_per_frame))+1) ])
 	if corr_var == 'final_n_hyb':
-		product_quality = np.mean(n_hyb_frac_allSim[:,nstep_tail:nstep_use],axis=1)
+		product_quality = np.mean(n_hyb_frac_allSim[:,nstep_skip:nstep_use],axis=1)
 	elif corr_var == 'final_S':
-		product_quality =  np.mean(S_allSim[:,nstep_tail:nstep_use],axis=1)
+		product_quality =  np.mean(S_allSim[:,nstep_skip:nstep_use],axis=1)
 	else:
 		print("Error: Unknown correlation variable.\n")
 		sys.exit()
@@ -186,18 +185,18 @@ def main():
 		writeOvito(ovitoFile, outGeoFile)
 
 	### report correlations
-	if values_report is not None:
+	if report is not None:
 
 		### values
 		staple_labels = np.arange(2,max(strands)+1)
 		sorted_results = sorted(zip(hybCorr_strand[1:],staple_labels), reverse=True)
 		print("\nCorrelation by strand:")
 		for corr, s in sorted_results:
-			if values_report == 'staple':
+			if report == 'staple':
 				print(f"{s:2.0f}")
-			elif values_report == 'corr':
+			elif report == 'corr':
 				print(f"{corr:0.4f}")
-			elif values_report == 'all':
+			elif report == 'all':
 				print(f"Strand {s:2.0f}: {corr:0.4f}")
 			else:
 				print("Error: unknown values to report.\n")
@@ -205,17 +204,23 @@ def main():
 
 		### statistics
 		plotCorrHist(first_hyb_times_scaled_allSim, product_quality, strands, complements, corr_type)
-		plt.show()
 
 	### machine learning
 	if doML:
-		ars.magicPlot()
 		linReg(ht_strand,product_quality)
 		lasso(ht_strand,product_quality)
 		linRegPCA(ht_strand,product_quality)
 		lassoPCA(ht_strand,product_quality)
 		mlp(ht_strand,product_quality)
+
+	### display
+	if report is not None or doML:
 		plt.show()
+
+	### parameter warning
+	if paramFlag:
+		print("\n!!! Warning !!!")
+		print("At least one flag was raised when setting parameters.")
 
 
 ################################################################################
@@ -240,10 +245,9 @@ def plotCorrHist(first_hyb_times_scaled_allSim, product_quality, strands, comple
 	nbin = 10
 	Alim = [-1,1]
 	ars.magicPlot()
-	plt.figure("Corr Hist")
-	ars.plotHist(hybCorr_strand_rand, nbin=nbin*2, Alim_bin=Alim, useDensity=True, plotAsLine=True)
-	ars.plotHist(hybCorr_strand, nbin=nbin, Alim_bin=Alim, useDensity=True)
-	plt.legend(["Randomized","Original Data"])
+	ars.plotHist(hybCorr_strand,      figLabel="Corr Hist", nbin=nbin, Alim_bin=Alim, useDensity=True, label="Original Data")
+	ars.plotHist(hybCorr_strand_rand, figLabel="Corr Hist", nbin=nbin, Alim_bin=Alim, useDensity=True, plotBins=False, plotLine=True, color='k', label="Randomized")
+	plt.legend()
 
 
 ### write session state vito file that visualizes the geometry
@@ -389,8 +393,9 @@ def linReg(X, y):
 	print(f"Mean Squared Error (MSE): {mse:0.4f}")
 	print(f"R-squared (R²): {r2:0.4f}")
 
-	# Optional: plot predicted vs actual
-	plt.figure("Lin Reg", figsize=(8,6))
+	# Plot predicted vs actual
+	ars.magicPlot()
+	plt.figure("Lin Reg")
 	plt.scatter(y_test, y_pred)
 	plt.xlabel("True values")
 	plt.ylabel("Predicted values")
@@ -419,8 +424,9 @@ def lasso(X, y):
 	print(f"R-squared (R²): {r2:0.4f}")
 	print(f"Best alpha: {lasso.alpha:0.4f}")
 
-	# Optional: plot predicted vs actual
-	plt.figure("Lasso", figsize=(8,6))
+	# Plot predicted vs actual
+	ars.magicPlot()
+	plt.figure("Lasso")
 	plt.scatter(y_test, y_pred)
 	plt.xlabel("True values")
 	plt.ylabel("Predicted values")
@@ -454,8 +460,9 @@ def linRegPCA(X, y):
 	print(f"R-squared (R²): {r2:0.4f}")
 	print(f"Number of PCA components used: {pca.n_components_}")
 
-	# Optional: plot predictions
-	plt.figure("Lin Reg PCA", figsize=(8,6))
+	# Plot predicted vs actual
+	ars.magicPlot()
+	plt.figure("Lin Reg PCA")
 	plt.scatter(y_test, y_pred)
 	plt.xlabel("True values")
 	plt.ylabel("Predicted values")
@@ -489,8 +496,9 @@ def lassoPCA(X, y):
 	print(f"Number of PCA components used: {pca.n_components_}")
 	print(f"Best alpha: {lasso.alpha_:0.4f}")
 
-	# Plot true vs predicted
-	plt.figure("Lasso PCA", figsize=(8,6))
+	# Plot predicted vs actual
+	ars.magicPlot()
+	plt.figure("Lasso PCA")
 	plt.scatter(y_test, y_pred)
 	plt.xlabel("True values")
 	plt.ylabel("Predicted values")
@@ -518,8 +526,9 @@ def mlp(X, y):
 	print(f"MSE: {mse:0.4f}")
 	print(f"R²: {r2:0.4f}")
 
-	# Plot true vs predicted
-	plt.figure("MLP", figsize=(8,6))
+	# Plot predicted vs actual
+	ars.magicPlot()
+	plt.figure("MLP")
 	plt.scatter(y_test, y_pred)
 	plt.xlabel("True Values")
 	plt.ylabel("Predicted Values")

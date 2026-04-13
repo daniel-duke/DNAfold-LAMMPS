@@ -48,6 +48,9 @@ def main():
 	connFile = simFolds[0] + "analysis/connectivity_vars.pkl"
 	strands, sizes, complements, n_scaf, nbead = readConn(connFile)
 
+	### check steps per frame consistency
+	steps_per_frame = utils.checkStepsPerFrameSame(simFolds, "analysis/hyb_status.dat", isHyb=True)
+
 	### determine whether to analyze kinetics
 	doKinetics = True
 	stap_copies = max([ len(x) for x in complements[:n_scaf] ])
@@ -71,24 +74,21 @@ def main():
 
 		### analyze hybridizations
 		hybFile = simFolds[i] + "analysis/hyb_status.dat"; print()
-		hyb_status_allSim[i], dstep_indiv = utils.readHybStatus(hybFile, sizes, nstep_skip, coarse_time, nstep_max=nstep_use, getDstep=True)
-
-		### check consistency of used step frequency
-		if i == 0: dstep = dstep_indiv
-		if dstep_indiv != dstep:
-			print("Error: inconsistent dump frequencies between simulation copies.")
-			sys.exit()
+		hyb_status_allSim[i] = utils.readHybStatus(hybFile, sizes, nstep_skip, coarse_time, nstep_max=nstep_use)
 
 	### create figures folder
 	if saveFig: ars.createSafeFold("analysis/figures")
 
+	### the sprinkle on top
+	ars.magicPlot()
+
 	### plot native complement kinetics
 	if doKinetics:
-		plotKinetics(hyb_status_allSim, strands, n_scaf, dstep)
+		plotKinetics(hyb_status_allSim, strands, n_scaf, steps_per_frame)
 		if saveFig: plt.savefig("analysis/figures/kinetics_native.pdf")
 
 	### plot number of native complement scaffold hybridizations
-	plotNhyb(hyb_status_allSim, n_scaf, dstep)
+	plotNhyb(hyb_status_allSim, n_scaf, steps_per_frame)
 	if saveFig: plt.savefig("analysis/figures/n_hyb_native.pdf")
 
 	### display
@@ -99,55 +99,41 @@ def main():
 ### Plotters
 
 ### plot free staple kinetics
-def plotKinetics(hyb_status_allSim, strands, n_scaf, dstep):
+def plotKinetics(hyb_status_allSim, strands, n_scaf, steps_per_frame):
 	nsim = hyb_status_allSim.shape[0]
 	nstep = hyb_status_allSim.shape[1]
 
-	### figure out figure label
-	figLabel = "Kinetics"
-
 	### calculations
-	time = utils.getTime(nstep,dstep)
+	time = utils.getTime(nstep, steps_per_frame)
 	conc_avg, conc_sem, conc_min = calcKinetics(hyb_status_allSim, strands, n_scaf)
 	error_min = np.maximum(conc_avg - conc_sem, conc_min*np.ones(nstep))
 	error_max = conc_avg + conc_sem
 
 	### plot
-	ars.magicPlot()
-	plt.figure(figLabel)
-	plt.plot(time, np.log(conc_avg), label='Mean')
+	plt.figure("Kinetics")
+	Ylim = [np.log(conc_min)*1.05, -np.log(conc_min)*0.05]
+	ars.plotLine(time, np.log(conc_avg), "Kinetics", "Time [s]", "$\\ln(C/C_0)$", Ylim=Ylim, label='Mean')
 	if nsim > 1: plt.fill_between(time, np.log(error_min), np.log(error_max), alpha=0.3, label='SEM')
-	plt.xlabel("Time [s]")
-	plt.ylabel("$\\ln(C/C_0)$")
-	plt.ylim(np.log(conc_min)*1.05, -np.log(conc_min)*0.05)
-	plt.title("Free Staple Kinetics")
 	plt.legend()
 
 
 ### plot number of hybridizations
-def plotNhyb(hyb_status_allSim, n_scaf, dstep):
+def plotNhyb(hyb_status_allSim, n_scaf, steps_per_frame):
 	nsim = hyb_status_allSim.shape[0]
 	nstep = hyb_status_allSim.shape[1]
 
-	### figure out figure label
-	figLabel = "N Hyb"
-
 	### calculations
-	time = utils.getTime(nstep, dstep)
+	time = utils.getTime(nstep, steps_per_frame)
 	n_hyb_avg, n_hyb_sem = calcNhyb(hyb_status_allSim, n_scaf)
 	error_min = n_hyb_avg - n_hyb_sem
 	error_max = n_hyb_avg + n_hyb_sem
 
 	### plot
-	ars.magicPlot()
-	plt.figure(figLabel)
-	plt.plot(time, n_hyb_avg, label='Mean')
+	plt.figure("N Hyb")
+	Ylim = [-n_scaf*0.05, n_scaf*1.05]
+	ars.plotLine(time, n_hyb_avg, "N Hyb", "Time [s]", "$N_{\\mathrm{hyb}}$", Ylim=Ylim, label='Mean')
 	if nsim > 1: plt.fill_between(time, error_min, error_max, alpha=0.3, label='SEM')
 	plt.axhline(y=n_scaf, color='k', linestyle='--', label='$N_{\\mathrm{scaffold}}$')
-	plt.xlabel("Time [s]")
-	plt.ylabel('$N_{\\mathrm{hyb}}$')
-	plt.ylim(-n_scaf*0.05, n_scaf*1.05)
-	plt.title("Number of Scaffold Hybridizations")
 	plt.legend()
 
 

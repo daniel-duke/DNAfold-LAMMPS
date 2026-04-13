@@ -47,6 +47,9 @@ def main():
 	strands, bonds_backbone, n_scaf = readConn(connFile)
 	colors = np.minimum(2,strands)
 
+	### check steps per frame consistency
+	steps_per_frame = utils.checkStepsPerFrameSame(simFolds, "analysis/trajectory_centered.dat")
+
 	### get minimum number of steps
 	nstep_allSim = np.zeros(nsim,dtype=int)
 	for i in range(nsim):
@@ -55,19 +58,16 @@ def main():
 	nstep_use = min(nstep_allSim)
 
 	### calculate step range
-	nstep_tail = 0
+	nstep_skip = 0
 	if tail is not None:
-		datFile = simFolds[0] + "analysis/trajectory_centered.dat"
-		dstep = ars.getDstep(datFile)
-		nstep_tail = nstep_use - (int(tail/utils.getTimeStep(dstep))+1)
-		nstep_tail = max([0,nstep_tail])
+		nstep_skip = max([0, nstep_use - (int(tail/utils.getTimeStep(steps_per_frame))+1) ])
 
 	### loop through simulation
 	for i in range(nsim):
 
 		### calculations
 		datFile = simFolds[i] + "analysis/trajectory_centered.dat"; print()
-		points, _, dbox, dstep = ars.readAtomDump(datFile, nstep_skip=nstep_tail, nstep_max=nstep_use, getDstep=True)
+		points, _, dbox = ars.readAtomDump(datFile, nstep_skip=nstep_skip, nstep_max=nstep_use)
 
 		### calculations
 		r_mean = utils.calcMeanStructure(points, n_scaf)
@@ -75,6 +75,9 @@ def main():
 		### write geometry
 		outGeoFile = simFolds[i] + "analysis/geometry_mean.in"
 		ars.writeGeo(outGeoFile, dbox, r_mean, strands, colors, bonds_backbone)
+
+	### print simulation length
+	print(f"\nSimulation length: {nstep_use*utils.getTimeStep(steps_per_frame):.2f} seconds")
 
 
 ################################################################################

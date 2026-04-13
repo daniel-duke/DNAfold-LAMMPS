@@ -15,10 +15,10 @@ import sys
 def readAtomDump(datFile, nstep_skip=0, coarse_time=1, bdis='all', coarse_points=1, nstep_max='all', **kwargs):
 	
 	### additional keyword args
-	ignorePBC		= False		if 'ignorePBC' not in kwargs else kwargs['ignorePBC']
-	getDbox3s		= False		if 'getDbox3s' not in kwargs else kwargs['getDbox3s']
-	getDstep		= False		if 'getDstep' not in kwargs else kwargs['getDstep']
-	report_every	= 1000		if 'report_every' not in kwargs else kwargs['report_every']
+	ignorePBC			= False		if 'ignorePBC' not in kwargs else kwargs['ignorePBC']
+	getDbox3s			= False		if 'getDbox3s' not in kwargs else kwargs['getDbox3s']
+	getStepsPerFrame	= False		if 'getStepsPerFrame' not in kwargs else kwargs['getStepsPerFrame']
+	report_every		= 1000		if 'report_every' not in kwargs else kwargs['report_every']
 	
 	### notes
 	# assumes the bdis array stores the atom indices starting from 1.
@@ -38,9 +38,9 @@ def readAtomDump(datFile, nstep_skip=0, coarse_time=1, bdis='all', coarse_points
 	### extract metadata
 	nbd_total = int(content[3].split()[0])
 	if len(content) > nbd_total+10:
-		dstep = int(content[nbd_total+10].split()[0]) - int(content[1].split()[0])
+		steps_per_frame = int(content[nbd_total+10].split()[0]) - int(content[1].split()[0])
 	else:
-		dstep = 0
+		steps_per_frame = 0
 	nstep_recorded = int(len(content)/(nbd_total+9))
 	nstep_trimmed = int((nstep_recorded-nstep_skip-1)/coarse_time)+1
 	if nstep_trimmed <= 0:
@@ -49,17 +49,17 @@ def readAtomDump(datFile, nstep_skip=0, coarse_time=1, bdis='all', coarse_points
 
 	### interpret input
 	if isinstance(nstep_max, str) and nstep_max == 'all':
-		nstep_used = nstep_trimmed
+		nstep_use = nstep_trimmed
 	elif ars.isinteger(nstep_max):
-		nstep_used = min([nstep_max,nstep_trimmed])
+		nstep_use = min([nstep_max,nstep_trimmed])
 	else:
 		print("Error: Cannot read atom dump - max number of steps must be 'all' or integer.\n")
 		sys.exit()
 
 	### report step counts
-	print("{:1.2e} steps in simulation".format((nstep_recorded-1)*dstep))
-	print("{:1.2e} steps recorded".format(nstep_recorded))
-	print("{:1.2e} steps used".format(nstep_used))
+	print("{:1.2e} steps in simulation".format((nstep_recorded-1)*steps_per_frame))
+	print("{:1.2e} steps in trajectory".format(nstep_recorded))
+	print("{:1.2e} steps for analysis".format(nstep_use))
 
 	### interpret input
 	if isinstance(bdis, str) and bdis == 'all':
@@ -78,16 +78,16 @@ def readAtomDump(datFile, nstep_skip=0, coarse_time=1, bdis='all', coarse_points
 		sys.exit()
 
 	### count total number of beads to use
-	nbd_used = 0
+	nbd_use = 0
 	for i in range(len(bdis)):
-		nbd_used += len(bdis[i])
+		nbd_use += len(bdis[i])
 
 	### extract the data
-	points = np.zeros((nstep_used,nbd_used,3))
-	col2s = np.zeros(nbd_used, dtype=int)
-	groups = np.zeros(nbd_used, dtype=int)
-	dbox3s = np.zeros((nstep_used,3))
-	for i in range(nstep_used):
+	points = np.zeros((nstep_use,nbd_use,3))
+	col2s = np.zeros(nbd_use, dtype=int)
+	groups = np.zeros(nbd_use, dtype=int)
+	dbox3s = np.zeros((nstep_use,3))
+	for i in range(nstep_use):
 		point_count = 0
 		for k in range(3):
 			line = content[(nbd_total+9)*(nstep_skip+i*coarse_time)+5+k].split()
@@ -114,7 +114,7 @@ def readAtomDump(datFile, nstep_skip=0, coarse_time=1, bdis='all', coarse_points
 	output.append(dbox3s[0,0])
 	if getDbox3s: output[-1] = dbox3s
 	if len(bdis) > 1: output.append(groups)
-	if getDstep: output.append(dstep*coarse_time)
+	if getStepsPerFrame: output.append(steps_per_frame*coarse_time)
 	return output
 
 
@@ -134,7 +134,7 @@ def getNstep(datFile, nstep_skip=0, coarse_time=1):
 
 
 ### extract effective dump every from lammps-style trajectory
-def getDstep(datFile, coarse_time=1):
+def getStepsPerFrame(datFile, coarse_time=1):
 
 	### load trajectory file
 	ars.checkFileExist(datFile, "trajectory")
@@ -144,10 +144,10 @@ def getDstep(datFile, coarse_time=1):
 	### extract dump frequency
 	nbd_total = int(content[3].split()[0])
 	if len(content) > nbd_total+10:
-		dstep = int(content[nbd_total+10].split()[0]) - int(content[1].split()[0])
+		steps_per_frame = int(content[nbd_total+10].split()[0]) - int(content[1].split()[0])
 	else:
-		dstep = 0
-	return dstep*coarse_time
+		steps_per_frame = 0
+	return steps_per_frame*coarse_time
 
 
 ### read the given columns from a dump file
@@ -430,6 +430,48 @@ def cleanFileContent(content):
 	return cleaned
 
 
+### write lammps-style atom dump
+def writeAtomDump(outDatFile, dbox3s, points, col2s='auto', steps_per_frame=1, setColor=True):
+	nstep = points.shape[0]
+	npoint = points.shape[1]
+
+	### interpret input
+	if ars.isnumber(dbox3s):
+		dbox3s = np.ones((nstep,3))*dbox3s
+	elif ars.isarray(dbox3s) and ars.isnumber(dbox3s[0]) and len(dbox3s) == 3:
+		dbox3s = np.ones((nstep,3))*dbox3s
+	elif not ars.isarray(dbox3s) or len(dbox3s) != nstep or not ars.isarray(dbox3s[0]) or len(dbox3s[0]) != 3:
+		print("Error: Cannot center points - dbox3s must be number, nstep-element array, or nstep x 3 array.\n")
+		sys.exit()
+	if isinstance(col2s, str) and col2s == 'auto':
+		col2s = np.ones(npoint, dtype=int)
+
+	### count digits
+	len_npoint = len(str(npoint))
+	len_ncol2 = len(str(max(col2s)))
+
+	### write file
+	with open(outDatFile,'w') as f:
+		for i in range(nstep):
+			len_dbox = len(str(int(max(dbox3s[i])/2)))
+			f.write(f"ITEM: TIMESTEP\n{i*steps_per_frame}\n")
+			f.write(f"ITEM: NUMBER OF ATOMS\n{npoint}\n")
+			f.write(f"ITEM: BOX BOUNDS pp pp pp\n")
+			f.write(f"-{dbox3s[i,0]/2:<{len_dbox+3}.2f} {dbox3s[i,0]/2:<{len_dbox+3}.2f} xlo xhi\n")
+			f.write(f"-{dbox3s[i,1]/2:<{len_dbox+3}.2f} {dbox3s[i,1]/2:<{len_dbox+3}.2f} ylo yhi\n")
+			f.write(f"-{dbox3s[i,2]/2:<{len_dbox+3}.2f} {dbox3s[i,2]/2:<{len_dbox+3}.2f} zlo zhi\n")
+			if setColor:
+				f.write("ITEM: ATOMS id type xs ys zs\n")
+			else:
+				f.write("ITEM: ATOMS id mol xs ys zs\n")
+			for j in range(npoint):
+				f.write(f"{j+1:<{len_npoint}} " + \
+						f"{col2s[j]:<{len_ncol2}} " + \
+						f"{points[i,j,0]/dbox3s[i,0]+1/2:10.8f} " + \
+						f"{points[i,j,1]/dbox3s[i,1]+1/2:10.8f} " + \
+						f"{points[i,j,2]/dbox3s[i,2]+1/2:10.8f}\n")
+
+
 ### write lammps-style geometry
 def writeGeo(geoFile, dbox3, r, molecules='auto', types='auto', bonds=None, angles=None, **kwargs):
 
@@ -654,7 +696,7 @@ def unpickle(pklFile, dims=None, hushExtraFlag=False):
 		### trim pickle array if too long
 		elif len(cucumber) > len(dims):
 			if not hushExtraFlag:
-				print("Flag: pickle array contained more elements than expected, ignoring some elements of the pickle array.")
+				print("Flag: pickle array contained more elements than expected, ignoring some elements.")
 			cucumber = cucumber[:len(dims)]
 
 		### check variables
@@ -686,189 +728,190 @@ def unpickle(pklFile, dims=None, hushExtraFlag=False):
 
 
 ### set pretty matplotlib defaults
-def magicPlot(pubReady=False, useTex=False):
+def magicPlot(pubReady=False, useTex=False, **kwargs):
 
-	### determine font
-	if not useTex:
-		font = 'Helvetica'
-	else:
-		font = 'Times'
-
+	### additional keyword args
+	font		= None	if 'font' not in kwargs else kwargs['font']
+	size		= (8,6)	if 'size' not in kwargs else kwargs['size']
+	autoBox		= False	if 'autoBox' not in kwargs else kwargs['autoBox']
+	shift_x		= 0		if 'shift_x' not in kwargs else kwargs['shift_x']
+	shift_y		= 0		if 'shift_y' not in kwargs else kwargs['shift_y']
+	
 	### determine font size
 	if not pubReady:
 		fontsize = 14
 	else:
 		fontsize = 18
 
+	### determine font
+	if font is None:
+		if not useTex:
+			font = 'Helvetica'
+		else:
+			font = 'Times'
+
 	### set default magic settings
 	params = {
-		'figure.figsize'	: '8,6',
-<<<<<<< Updated upstream
-		'font.family'		: font,
-		'text.usetex'		: useTex,
-		'errorbar.capsize'	: 3,
-		'lines.markersize'	: 6,
-		'legend.fontsize'	: fontsize,
-		'xtick.labelsize'	: fontsize,
-		'ytick.labelsize'	: fontsize,
-		'axes.labelsize'	: fontsize,
-		'axes.titlesize'	: fontsize+2,
-		'axes.axisbelow'	: True,
-		'grid.color'		: (0.5, 0.5, 0.5, 0.3)
+		'figure.figsize'		: size,
+		'font.family'			: font,
+		'text.usetex'			: useTex,
+		'lines.linewidth'		: 1.5,
+		'lines.markersize'		: 6,
+		'lines.markeredgecolor'	: 'none',
+		'errorbar.capsize'		: 3,
+		'legend.fontsize'		: fontsize,
+		'xtick.labelsize'		: fontsize,
+		'ytick.labelsize'		: fontsize,
+		'axes.labelsize'		: fontsize,
+		'axes.titlesize'		: fontsize+2,
+		'axes.axisbelow'		: True,
+		'grid.color'			: (0.5, 0.5, 0.5, 0.3)
 	}
 	plt.rcParams.update(params)
 
-### get softened version of color
-def soften(color, alpha):
-	rgb = np.array(to_rgb(color))
-	rgb_soft = alpha * rgb + (1 - alpha)
-	return tuple(rgb_soft)
-=======
-		'font.family'		: 'Helvetica',
-		'text.usetex'		: False,
-		'errorbar.capsize'	: 3,
-		'lines.markersize'	: 6,
-		'legend.fontsize'	: 14,
-		'xtick.labelsize'	: 14,
-		'ytick.labelsize'	: 14,
-		'axes.labelsize'	: 14,
-		'axes.titlesize'	: 16,
-		'axes.axisbelow'	: True
-	}
-	plt.rcParams.update(params)
+	if not autoBox:
+		params = {
+			'figure.subplot.left'		: (0.125*8+shift_x)/size[0],
+			'figure.subplot.right'		: (0.9*8+shift_x)/size[0],
+			'figure.subplot.bottom'		: (0.1*6+shift_y)/size[1],
+			'figure.subplot.top'		: (0.9*6+shift_y)/size[1]
+		}
+		plt.rcParams.update(params)
 
-	### set default magic settings
-	paramsPub = {
-		'figure.figsize'	: '8,6',
-		'font.family'		: 'Helvetica',
-		'text.usetex'		: False,
-		'errorbar.capsize'	: 3,
-		'lines.markersize'	: 6,
-		'legend.fontsize'	: 18,
-		'xtick.labelsize'	: 18,
-		'ytick.labelsize'	: 18,
-		'axes.labelsize'	: 18,
-		'axes.titlesize'	: 20,
-		'axes.axisbelow'	: True
-	}
->>>>>>> Stashed changes
+
+### set up figure
+def initFig(figLabel='auto', Xlabel=None, Ylabel=None, Xlim=None, Ylim=None, title=None, ax=None, figLabelAuto="Figure"):
+
+	### initialize figure
+	if ax is not None:
+		plt.sca(ax)
+		if figLabel != 'auto' and figLabel != figLabelAuto:
+			print("Warining: Unused figure label input.")
+	else:
+		if figLabel == 'auto':
+			plt.figure(figLabelAuto)
+		else:
+			plt.figure(figLabel)
+
+	### configure figure
+	if Xlim is not None:
+		plt.xlim(Xlim)
+	if Ylim is not None:
+		plt.ylim(Ylim)
+	if Xlabel is not None:
+		plt.xlabel(Xlabel)
+	if Ylabel is not None:
+		plt.ylabel(Ylabel)
+	if title is not None:
+		plt.title(title)
 
 
 ### plot a some nice points
-def plotPoints(X, Y, title=None, figLabel="Points", Xlim='auto', Ylim='auto', Xlabel=None, Ylabel=None, **kwargs):
+def plotPoints(X, Y, figLabel='auto', Xlabel=None, Ylabel=None, Xlim=None, Ylim=None, title=None, **kwargs):
 	
 	### additional keyword args
-	S			= None		if 'S' not in kwargs else kwargs['S']
-	marker		= 'o'		if 'marker' not in kwargs else kwargs['marker']
-	color		= 'black'	if 'color' not in kwargs else kwargs['color']
-	edgecolor	= None		if 'edgecolor' not in kwargs else kwargs['edgecolor']
-	alpha		= None		if 'alpha' not in kwargs else kwargs['alpha']
-	zorder		= None		if 'zorder' not in kwargs else kwargs['zorder']
-	label		= None		if 'label' not in kwargs else kwargs['label']
-	E			= None		if 'E' not in kwargs else kwargs['E']
-	ecolor		= None		if 'ecolor' not in kwargs else kwargs['ecolor']
-	ecapsize	= None		if 'ecapsize' not in kwargs else kwargs['ecapsize']
-	elinewidth	= None		if 'elinewidth' not in kwargs else kwargs['elinewidth']
-	ax			= None		if 'ax' not in kwargs else kwargs['ax']
+	S				= None		if 'S' not in kwargs else kwargs['S']
+	marker			= 'o'		if 'marker' not in kwargs else kwargs['marker']
+	color			= 'black'	if 'color' not in kwargs else kwargs['color']
+	edgecolor		= None		if 'edgecolor' not in kwargs else kwargs['edgecolor']
+	edgewidth		= 0			if 'edgewidth' not in kwargs else kwargs['edgewidth']
+	alpha			= None		if 'alpha' not in kwargs else kwargs['alpha']
+	zorder			= None		if 'zorder' not in kwargs else kwargs['zorder']
+	label			= None		if 'label' not in kwargs else kwargs['label']
+	E				= None		if 'E' not in kwargs else kwargs['E']
+	errcolor		= None		if 'errcolor' not in kwargs else kwargs['errcolor']
+	errcapsize		= None		if 'errcapsize' not in kwargs else kwargs['errcapsize']
+	errlinewidth	= None		if 'errlinewidth' not in kwargs else kwargs['errlinewidth']
+	ax				= None		if 'ax' not in kwargs else kwargs['ax']
 
-	### interpret input
-	if ax is not None:
-		if figLabel != 'auto' and figLabel is not None:
-			print("Warining: Unused figure label input.")
-			figLabel = None
-	elif figLabel == 'auto':
-		figLabel = "Points"
-
-	### initialize figure
-	if ax is not None:
-		plt.sca(ax)
-	else:
-		plt.figure(figLabel)
+	### numpify data
+	X = np.asarray(X, dtype=float)
+	Y = np.asarray(Y, dtype=float)
 
 	### adjust markersize for scatter
 	if S is not None:
+		S = np.asarray(S, dtype=float)
 		S = S**2 
+
+	### initialize figure
+	ars.initFig(figLabel, Xlabel, Ylabel, Xlim, Ylim, title, ax, "Points")
+
+	### plot points
+	plt.scatter(X, Y, S, marker=marker, color=color, edgecolor=edgecolor, linewidths=edgewidth, alpha=alpha, zorder=zorder, label=label)
+
+	### set auto errorbar color
+	if isinstance(errcolor, str) and errcolor == 'auto':
+		errcolor = color
 
 	### plot errorbars
 	if E is not None:
-		plt.errorbar(X, Y, E, fmt='none', ecolor=ecolor, capsize=ecapsize, linewidth=elinewidth, capthick=elinewidth)
-
-	### plot points
-	plt.scatter(X, Y, S, marker=marker, color=color, edgecolor=edgecolor, alpha=alpha, zorder=zorder, label=label)
-
-	### format
-	if Xlim != 'auto':
-		plt.xlim(Xlim)
-	if Ylim != 'auto':
-		plt.ylim(Ylim)
-	if Xlabel is not None:
-		plt.xlabel(Xlabel)
-	if Ylabel is not None:
-		plt.ylabel(Ylabel)
-	if title is not None:
-		plt.title(title)
+		plt.errorbar(X, Y, E, fmt='none', ecolor=errcolor, capsize=errcapsize, linewidth=errlinewidth, capthick=errlinewidth)
 
 
 ### plot a nice line
-def plotLine(X, Y, title=None, figLabel='auto', Xlim='auto', Ylim='auto', Xlabel=None, Ylabel=None, **kwargs):
+def plotLine(X, Y, figLabel='auto', Xlabel=None, Ylabel=None, Xlim=None, Ylim=None, title=None, **kwargs):
 
 	### additional keyword args
-	color		= None		if 'color' not in kwargs else kwargs['color']
-	linestyle	= '-'		if 'linestyle' not in kwargs else kwargs['linestyle']
-	marker		= None		if 'marker' not in kwargs else kwargs['marker']
-	markersize	= None		if 'markersize' not in kwargs else kwargs['markersize']
-	alpha		= None		if 'alpha' not in kwargs else kwargs['alpha']
-	zorder		= None		if 'zorder' not in kwargs else kwargs['zorder']
-	label		= None		if 'label' not in kwargs else kwargs['label']
-	E			= None		if 'E' not in kwargs else kwargs['E']
-	ecolor		= None		if 'ecolor' not in kwargs else kwargs['ecolor']
-	ecapsize	= None		if 'ecapsize' not in kwargs else kwargs['ecapsize']
-	elinewidth	= None		if 'elinewidth' not in kwargs else kwargs['elinewidth']
-	eshaded		= False		if 'eshaded' not in kwargs else kwargs['eshaded']
-	label		= None		if 'label' not in kwargs else kwargs['label']
-	ax			= None		if 'ax' not in kwargs else kwargs['ax']
+	color			= None		if 'color' not in kwargs else kwargs['color']
+	linestyle		= '-'		if 'linestyle' not in kwargs else kwargs['linestyle']
+	linewidth		= None		if 'linewidth' not in kwargs else kwargs['linewidth']
+	marker			= None		if 'marker' not in kwargs else kwargs['marker']
+	markersize		= None		if 'markersize' not in kwargs else kwargs['markersize']
+	markeredgewidth	= 'auto'	if 'markeredgewidth' not in kwargs else kwargs['markeredgewidth']
+	alpha			= None		if 'alpha' not in kwargs else kwargs['alpha']
+	zorder			= None		if 'zorder' not in kwargs else kwargs['zorder']
+	label			= None		if 'label' not in kwargs else kwargs['label']
+	E				= None		if 'E' not in kwargs else kwargs['E']
+	errcolor		= 'auto'	if 'errcolor' not in kwargs else kwargs['errcolor']
+	errcapsize		= None		if 'errcapsize' not in kwargs else kwargs['errcapsize']
+	errlinewidth	= None		if 'errlinewidth' not in kwargs else kwargs['errlinewidth']
+	shadeE			= False		if 'shadeE' not in kwargs else kwargs['shadeE']
+	label			= None		if 'label' not in kwargs else kwargs['label']
+	ax				= None		if 'ax' not in kwargs else kwargs['ax']
 
-	### interpret input
-	if ax is not None:
-		if figLabel != 'auto' and figLabel is not None:
-			print("Warining: Unused figure label input.")
-			figLabel = None
-	elif figLabel == 'auto':
-		figLabel = "Line"
+	### numpify data
+	A = np.asarray(X, dtype=float)
+	Y = np.asarray(Y, dtype=float)
+	E = np.asarray(E, dtype=float)
+
+	### process marker
+	if isinstance(markeredgewidth, str) and markeredgewidth == 'auto':
+		markeredgewidth = 0
+		markeredgecolor = None
+		markerfacecolor = color
+	elif ars.isnumber(markeredgewidth):
+		markeredgecolor = color
+		markerfacecolor = 'white'
+	else:
+		print("Flag: Skipping line plot - markeredgewidth must be 'auto' or number.")
+		return
 
 	### initialize figure
-	if ax is not None:
-		plt.sca(ax)
-	else:
-		plt.figure(figLabel)
-	
-	### plot errorbars
-	if E is not None:
-		if not eshaded:
-			plt.errorbar(X, Y, E, fmt='none', ecolor=ecolor, capsize=ecapsize, linewidth=elinewidth, capthick=elinewidth)
-		else:
-			plt.fill_between(X, Y-E, Y+E, color=ecolor, alpha=0.2, linewidth=0)
+	ars.initFig(figLabel, Xlabel, Ylabel, Xlim, Ylim, title, ax, "Line")
 
 	### plot line
-	plt.plot(X, Y, color=color, linestyle=linestyle, marker=marker, markersize=markersize, alpha=alpha, zorder=zorder,label=label)
+	line = plt.plot(X, Y, color=color, linestyle=linestyle, linewidth=linewidth, marker=marker, markersize=markersize, mew=markeredgewidth, mec=markeredgecolor, mfc=markerfacecolor, alpha=alpha, zorder=zorder,label=label)[0]
+	color = to_rgb(line.get_color())
 
-	### format
-	if Xlim != 'auto':
-		plt.xlim(Xlim)
-	if Ylim != 'auto':
-		plt.ylim(Ylim)
-	if Xlabel is not None:
-		plt.xlabel(Xlabel)
-	if Ylabel is not None:
-		plt.ylabel(Ylabel)
-	if title is not None:
-		plt.title(title)
+	### set auto errorbar color
+	if isinstance(errcolor, str) and errcolor == 'auto':
+		errcolor = color
+
+	### plot errorbars
+	if E is not None:
+		if not shadeE:
+			plt.errorbar(X, Y, E, fmt='none', ecolor=errcolor, capsize=errcapsize, linewidth=errlinewidth, capthick=errlinewidth)
+		else:
+			plt.fill_between(X, Y-E, Y+E, color=errcolor, alpha=0.2, linewidth=0)
 
 
-### plot means
-def plotDists(As, X=None, title=None, figLabel='auto', Xlim='auto', Ylim='auto', Xlabel=None, Ylabel=None, **kwargs):
+### plot distributions as points, violin, or box plots
+def plotDists(As, figLabel='auto', Alabel=None, Alim=None, title=None, **kwargs):
 
 	### additional keyword args
+	X				= None		if 'X' not in kwargs else kwargs['X']
+	Xlabel			= None		if 'Xlabel' not in kwargs else kwargs['Xlabel']
+	Xlim			= None		if 'Xlim' not in kwargs else kwargs['Xlim']
 	plotPoints		= 'auto'	if 'plotPoints' not in kwargs else kwargs['plotPoints']
 	plotViolin		= False		if 'plotViolin' not in kwargs else kwargs['plotViolin']
 	plotBox			= False		if 'plotBox' not in kwargs else kwargs['plotBox']
@@ -895,24 +938,13 @@ def plotDists(As, X=None, title=None, figLabel='auto', Xlim='auto', Ylim='auto',
 	if plotPoints and color is None:
 		color = 'purple'
 
-	### initialize figure
-	if ax is not None:
-		if figLabel != 'auto' and figLabel is not None:
-			print("Flag: Unused figure label input.")
-			figLabel = None
-	elif figLabel == 'auto':
-		figLabel = "Dists"
-
-	### initialize figure
-	if ax is not None:
-		plt.sca(ax)
-	else:
-		plt.figure(figLabel)
-
 	### transform into list of vectors
 	As = [ A for A in As ]
 	avgs = [ np.mean(A) for A in As ]
 	meds = [ np.median(A) for A in As ]
+
+	### initialize figure
+	ars.initFig(figLabel, Xlabel, Alabel, Xlim, Alim, title, ax, "Dists")
 
 	### point plot
 	if plotPoints:
@@ -921,7 +953,7 @@ def plotDists(As, X=None, title=None, figLabel='auto', Xlim='auto', Ylim='auto',
 		Xs = np.repeat(X, lens)
 		ars.plotPoints(Xs, As, color='black', alpha=pointalpha, figLabel=figLabel)
 		if plotAvgs:
-			ars.plotPoints(X, avgs, S=12, E=stds, ecapsize=6, elinewidth=2, ecolor=color, figLabel=figLabel)
+			ars.plotPoints(X, avgs, S=12, E=stds, errcapsize=6, errlinewidth=2, errcolor=color, figLabel=figLabel)
 		if plotMeds:
 			ars.plotPoints(X, meds, S=12, figLabel=figLabel)
 
@@ -970,37 +1002,14 @@ def plotDists(As, X=None, title=None, figLabel='auto', Xlim='auto', Ylim='auto',
 				capprops=dict(color=edgecolor, alpha=edgealpha),
 				flierprops=dict(color=edgecolor, alpha=flieralpha))
 
-	### format
-	if Xlim != 'auto':
-		plt.xlim(Xlim)
-	if Ylim != 'auto':
-		plt.ylim(Ylim)
-	if Xlabel is not None:
-		plt.xlabel(Xlabel)
-	if Ylabel is not None:
-		plt.ylabel(Ylabel)
-	if title is not None:
-		plt.title(title)
-
-
-### get softened version of color
-def soften(color, alpha):
-	rgb = np.array(to_rgb(color))
-	rgb_soft = alpha * rgb + (1 - alpha)
-	return tuple(rgb_soft)
-
-
-### get softened version of color
-def soften(color, alpha):
-	rgb = np.array(to_rgb(color))
-	rgb_soft = alpha * rgb + (1 - alpha)
-	return tuple(rgb_soft)
-
 
 ### plot a nice histogram
-def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin='auto', Alim_plot='auto', Ylabel='auto', useDensity=False, rng=np.random, **kwargs):
+def plotHist(A, figLabel='auto', Alabel=None, nbin='auto', Alim_bin='auto', Alim_plot='auto', title=None, **kwargs):
 
 	### additional keyword args
+	useDensity		= False		if 'useDensity' not in kwargs else kwargs['useDenstiy']
+	Ylabel			= 'auto'	if 'Ylabel' not in kwargs else kwargs['Ylabel']
+	Ylim			= 'auto'	if 'Ylim' not in kwargs else kwargs['Ylim']
 	weights			= None		if 'weights' not in kwargs else kwargs['weights']
 	assumeIID		= False		if 'assumeIID' not in kwargs else kwargs['assumeIID']
 	plotBins		= True		if 'plotBins' not in kwargs else kwargs['plotBins']
@@ -1013,7 +1022,6 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 	edgecolor		= 'auto'	if 'edgecolor' not in kwargs else kwargs['edgecolor']
 	alpha			= 0.6		if 'alpha' not in kwargs else kwargs['alpha']
 	edgealpha		= 1			if 'edgealpha' not in kwargs else kwargs['edgealpha']
-	solidify		= False		if 'solidify' not in kwargs else kwargs['solidify']
 	label			= None		if 'label' not in kwargs else kwargs['label']
 	gauss_label		= 'auto'	if 'gauss_label' not in kwargs else kwargs['gauss_label']
 	gauss_color		= 'match'	if 'gauss_color' not in kwargs else kwargs['gauss_color']
@@ -1026,8 +1034,9 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 	plotGaussErr	= False		if 'plotGaussErr' not in kwargs else kwargs['plotGaussErr']
 	plotNormErr		= False		if 'plotNormErr' not in kwargs else kwargs['plotNormErr']
 	plotLogNormErr	= False		if 'plotLogNormErr' not in kwargs else kwargs['plotLogNormErr']
-	sigma_ci		= 1			if 'sigma_ci' not in kwargs else kwargs['sigma_ci']
-	ecolor			= 'auto'	if 'ecolor' not in kwargs else kwargs['ecolor']
+	rng				= 'auto'	if 'rng' not in kwargs else kwargs['rng']
+	sigma_CI		= 1			if 'sigma_CI' not in kwargs else kwargs['sigma_CI']
+	errcolor		= 'auto'	if 'errcolor' not in kwargs else kwargs['errcolor']
 	plotAvg			= False		if 'plotAvg' not in kwargs else kwargs['plotAvg']
 	plotMed			= False		if 'plotMed' not in kwargs else kwargs['plotMed']
 	plotStd			= False		if 'plotStd' not in kwargs else kwargs['plotStd']
@@ -1058,7 +1067,7 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 	if weights is not None and any(weights<0):
 		print("Warning: Skipping histogram plot - weights must be non-negative.")
 		return
-	if sigma_ci <= 0:
+	if sigma_CI <= 0:
 		print("Flag: Skipping histogram plot - confidence interval sigma must be positive.")
 		return
 	if (plotErrSR or plotErrBS) and not plotData:
@@ -1098,18 +1107,25 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 		if Alim_plot is not None:
 			print("Flag: Skipping histogram plot - variable limits must be None, 'auto', or 2-element array.")
 			return
+	if isinstance(Ylabel, str) and Ylabel == 'auto':
+		if useDensity:
+			Ylabel = "Density"
+		else:
+			Ylabel = "Count"
+	if isinstance(Ylim, str) and Ylim == 'auto':
+		Ylim = [0,0]
+	elif ars.isnumber(Ylim):
+		Ylim = [0,Ylim]
+	elif not ars.isarray(Ylim) or len(Ylim) != 2:
+		print("Flag: Skipping histogram plot - axis limits must be either 'auto', number, or 2-element array.")
 	if isinstance(edgecolor, str) and edgecolor == 'auto':
 		edgecolor = 'black'
 		if plotSteps or plotLine or plotGauss or plotNorm or plotLogNorm:
 			edgecolor = None
-	if isinstance(ecolor, str) and ecolor == 'auto':
-		ecolor = edgecolor if edgecolor is not None else color
-	if ax is not None:
-		if figLabel != 'auto' and figLabel is not None:
-			print("Flag: Unused figure label input.")
-			figLabel = None
-	elif figLabel == 'auto':
-		figLabel = "Hist"
+	if isinstance(errcolor, str) and errcolor == 'auto':
+		errcolor = edgecolor if edgecolor is not None else color
+	if isinstance(rng, str) and rng == 'auto':
+		rng = np.random
 
 	### check for unused labels
 	if not plotGauss:
@@ -1212,21 +1228,20 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 	### fit parameters
 	npoint_fit = 100
 	nbootstrap = 1000
-	percentile_lower = norm.cdf(-sigma_ci)*100
-	percentile_upper = norm.cdf(sigma_ci)*100
-
-	### initialize figure
-	if ax is not None:
-		plt.sca(ax)
-	else:
-		plt.figure(figLabel)
+	percentile_lower = norm.cdf(-sigma_CI)*100
+	percentile_upper = norm.cdf(sigma_CI)*100
 
 	### initialize label flag
 	isDataLabeled = True if label is None else False
 
-	### plot solid bin background
-	if (plotBins or plotSteps) and solidify:
-		plt.bar(centers, heights/scale, width_bin, color='white')
+	### initialize figure
+	ars.initFig(figLabel, Alabel, Ylabel, Alim_plot, None, title, ax, "Hist")
+
+	### set y-axis limits
+	if ylim is not None:
+		plt.ylim(bottom=Ylim[0])
+		if Ylim[1] != 0:
+			plt.ylim(top=Ylim[1])
 
 	### plot data as bins
 	if plotBins:
@@ -1239,7 +1254,7 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 
 	### plot data as steps
 	if plotSteps:
-		bars = plt.hist(A, nbin, weights=weights, range=Alim_bin, color=color, linewidth=2, histtype='step')[2]
+		bars = plt.hist(A, nbin, weights=weights, range=Alim_bin, density=useDensity, color=color, linewidth=2, histtype='step')[2]
 		color = to_rgb(bars[0].get_edgecolor())
 		if not isDataLabeled:
 			bars[0].set_label(label)
@@ -1247,7 +1262,7 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 
 	### plot data as line
 	if plotLine:
-		line = plt.plot(centers, heights, color=color, linewidth=2)[0]
+		line = plt.plot(centers, heights/scale, color=color, linewidth=2)[0]
 		color = to_rgb(line.get_color())
 		if not isDataLabeled:
 			line.set_label(label)
@@ -1256,7 +1271,7 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 	### square root error bars on data
 	if plotErrSR:
 		Y_err = np.sqrt(tau_int*heights)
-		plt.errorbar(centers, heights/scale, Y_err/scale, fmt='none', linewidth=1, color=ecolor, alpha=alpha)
+		plt.errorbar(centers, heights/scale, Y_err/scale, fmt='none', linewidth=1, color=errcolor, alpha=alpha)
 
 	### bootstrap error bars on data
 	if plotErrBS:
@@ -1269,7 +1284,7 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 		heights_upper = np.percentile(boot, percentile_upper, axis=0)
 		heights_err = np.vstack((heights-heights_lower, heights_upper-heights))
 		heights_err *= np.sqrt(tau_int)
-		plt.errorbar(centers, heights/scale, heights_err/scale, fmt='none', linewidth=1, color=ecolor, alpha=alpha)
+		plt.errorbar(centers, heights/scale, heights_err/scale, fmt='none', linewidth=1, color=errcolor, alpha=alpha)
 
 	### gaussian kernel-density estimate
 	if plotGauss:
@@ -1401,21 +1416,7 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 		if std_label is not None:
 			line.set_label(f"{std_label} = {std:0.2f}")
 
-	### formatting
-	plt.ylim(bottom=0, auto=True)
-	if Alim_plot is not None:
-		plt.xlim(Alim_plot)
-	if Alabel is not None:
-		plt.xlabel(Alabel)
-	if Ylabel == 'auto':
-		if useDensity:
-			plt.ylabel("Density")
-		else:
-			plt.ylabel("Count")
-	elif Ylabel is not None:
-		plt.ylabel(Ylabel)
-	if title is not None:
-		plt.title(title)
+	### create legend
 	if legend:
 		plt.legend()
 
@@ -1750,6 +1751,13 @@ def getColor(color):
 		sys.exit()
 
 
+### get softened version of color
+def soften(color, alpha):
+	rgb = np.array(to_rgb(color))
+	rgb_soft = alpha * rgb + (1 - alpha)
+	return tuple(rgb_soft)
+
+
 ### sort points into molecules
 def sortPointsByMolecule(points, molecules):
 	nstep = points.shape[0]
@@ -1841,8 +1849,10 @@ def isinteger(x):
 
 
 ### check if variable is an array (both list and numpy array count)
-def isarray(x):
+def isarray(x, includeTuple=True):
 	if isinstance(x, list) or isinstance(x, np.ndarray):
+		return True
+	elif includeTuple and isinstance(x, tuple):
 		return True
 	return False
 

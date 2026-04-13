@@ -49,7 +49,7 @@ def main():
 		simType = "experiment"		# prepended to desID to get name of output folder within standard location
 		simTag = ""					# appended to desID to get name of output folder
 		simIndex = 1				# index of first simulation folder, increases by 1 for each additional simulation
-		nsim = 1					# number of simulations, starting with given random seed and incrementing by 1 for each simulation
+		nsim = 3					# number of simulations, starting with given random seed and incrementing by 1 for each simulation
 
 		### parameters
 		nstep_relax		= 1E6		# steps		- number of relaxation steps (relax to init temperature)
@@ -65,7 +65,7 @@ def main():
 		forceBind		= False		# bool		- whether to force hybridization (not applied if >1 staple copies)
 		startBound		= False		# bool		- whether to start at caDNAno positions
 		seqDepHyb		= True		# bool		- whether to use sequence dependent hybridization energies
-		misbinding		= True		# bool		- whether to include misbinding (only scaf-stap currently)
+		misbinding		= False		# bool		- whether to include misbinding (only scaf-stap currently)
 		nlevel_U		= 6			# int		- number of hybridization energy levels (bond types)
 		npoint_T		= 1			# int		- number of points for hybridization energy vs temperature line (for each bead pair)
 
@@ -376,7 +376,12 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_half_bea
 	bonds = np.zeros((0,3),dtype=int)
 	angles = np.zeros((0,4),dtype=int)
 
-	### half bead adjustments (scaffold and first staple copy)
+	### pad identity arrays for staple copies
+	for ci in range(p.ncopy_stap-1):
+		is_crossover = np.hstack((is_crossover,is_crossover[p.n_scaf:p.n_ori]))
+		is_half_bead = np.hstack((is_half_bead,is_half_bead[p.n_scaf:p.n_ori]))
+
+	### half bead adjustments
 	size[is_half_bead>0] = 1
 
 	### adjustments for staples
@@ -385,10 +390,6 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_half_bea
 			rbi = obi + ci*p.n_stap
 			molecules[rbi] = strands[obi] + ci*(p.nstrand-1) + 1
 			types[rbi] = 2
-			if is_half_bead[obi]:
-				size[rbi] = 1
-			else:
-				size[rbi] = 2
 			if is_reserved_strand[strands[obi]] and not (p.startBound or p.forceBind):
 				types[rbi] = 3
 				r[rbi] = [0,0,0]
@@ -428,7 +429,7 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_half_bea
 				hyb_status[comp] += min_size
 
 	### half bonds
-	for bi in range(p.nbead):
+	for bi in range(p.n_ori):
 		if len(complements[bi]) == 2 and hyb_status[bi] == 2:
 			type = p.nlevel_U + 3
 			atom1 = complements[bi][0] + 1
@@ -452,10 +453,6 @@ def composeGeo(outSimFold, strands, backbone_neighbors, complements, is_half_bea
 						atom2 = bi + 1
 						atom3 = bi_3p + 1
 						angles = np.append(angles,[[type,atom1,atom2,atom3]],axis=0)
-
-	### pad crossover array
-	for ci in range(p.ncopy_stap-1):
-		is_crossover = np.hstack((is_crossover,np.zeros(p.n_stap)))
 
 	### compile extras
 	extras = np.column_stack((size,hyb_status,is_crossover))
@@ -1420,7 +1417,7 @@ def calcDeltaGmisAll(seqs, strands, model, mfe, p):
 		### coarsen
 		E = coarsen_energy_matrix(E)
 		deltaGs[:,bi_start:bi_end] = E
-		bi_start = bi_end+1x
+		bi_start = bi_end+1
 
 	### result
 	return deltaGs

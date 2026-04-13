@@ -28,7 +28,6 @@ def main():
 	parser.add_argument('--noOvito',		action='store_true',		help='whether to write ovito session state file')
 	parser.add_argument('--hideStap',		action='store_true',		help='whether to hide all staples from view, only showing scaffold')
 	parser.add_argument('--win-render',		type=str, default=None,		help='what window to render (none, front, side_ortho, side_perspec, corner)')
-	parser.add_argument('--chord',			action='store_true',		help='whether to plot chord diagram for origami')
 	
 	### set arguments
 	args = parser.parse_args()
@@ -42,15 +41,9 @@ def main():
 	noOvito = args.noOvito
 	hideStap = args.hideStap
 	win_render = args.win_render
-	chord = args.chord
 
 	### check position source
 	source_r = utils.getPositionSource(cadFile, oxFiles, geoFile)
-
-	### check chord diagram
-	if chord and cadFile is None:
-		print("Flag: Skipping chord plot - no caDNAno file provided.")
-		chord = False
 
 
 ################################################################################
@@ -85,53 +78,6 @@ def main():
 		ovitoFile = outFold + "vis_ideal.ovito"
 		figFile = outFold + "vis_ideal_" + win_render + ".png" if win_render is not None else None
 		writeOvito(ovitoFile, outGeoFile, figFile, hideStap, win_render, dbox3)
-
-	### plot chord diagram
-	if chord:
-		complements = utils.buildDNAfoldModel(cadFile)[1]
-		plotChords(strands, complements)
-		plt.show()
-
-
-
-################################################################################
-### Plotters
-
-### plot chird diagram of origami
-def plotChords(strands, complements):
-	nbead = len(strands)
-
-	## find scaffold beads
-	scaffold_indices = np.where(strands==1)[0]
-	n_scaf = len(scaffold_indices)
-
-	### positions of scaffold around circle
-	theta = np.linspace(0, 2*np.pi, n_scaf, endpoint=False)
-	x = np.cos(theta)
-	y = np.sin(theta)
-
-	### prepare plot
-	ars.magicPlot()
-	plt.figure("Chords")
-	ax = plt.gca()
-	ax.set_aspect('equal')
-	ax.axis('off')
-
-	### plot scaffold beads
-	plt.scatter(x, y, color="k", s=20, zorder=3)
-
-	## draw staple backbone connections
-	for i in range(nbead-1):
-		if strands[i] == strands[i+1] and strands[i] != 1:
-			scaf1 = complements[i]
-			scaf2 = complements[i+1]
-
-			if scaf1 in scaffold_indices and scaf2 in scaffold_indices:
-				ax.plot([x[scaffold_indices == scaf1][0],
-						 x[scaffold_indices == scaf2][0]],
-						[y[scaffold_indices == scaf1][0],
-						 y[scaffold_indices == scaf2][0]],
-						color="grey", alpha=0.6, linewidth=1.0)
 
 
 ################################################################################

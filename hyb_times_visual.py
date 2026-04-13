@@ -70,6 +70,11 @@ def main():
 	connFile = simFolds[0] + "analysis/connectivity_vars.pkl"
 	strands, sizes, bonds_backbone, complements, n_scaf, nbead, scaf_shift = readConn(connFile)
 
+	### check steps per frame consistency
+	consistentStepsPerFrame = bool(utils.checkStepsPerFrameSame(simFolds, "analysis/hyb_status.dat", requireSame=False, isHyb=True))
+	if nsim > 1 and not consistentStepsPerFrame:
+		print("Flag: inconsistent steps per frame, not analyzing averaged data.")
+
 	### get position data
 	if source_r == 'cadnano':
 		r = utils.initPositionsCaDNAno(cadFile, scaf_shift)[0]
@@ -95,26 +100,19 @@ def main():
 	### initialize
 	hyb_status_allSim = np.zeros((nsim,nstep_use,n_scaf))
 	first_hyb_times_scaled_allSim = np.zeros((nsim,n_scaf))
-	consistentDstep = True
 
 	### loop over simulations
 	for i in range(nsim):
 
 		### analyze hybridizations
 		hybFile = simFolds[i] + "analysis/hyb_status.dat"; print()
-		hyb_status_allSim[i], dstep_indiv = utils.readHybStatus(hybFile, sizes, nstep_max=nstep_use, n_read=n_scaf, includeMis=includeMis, getDstep=True)
+		hyb_status_allSim[i], steps_per_frame = utils.readHybStatus(hybFile, sizes, nstep_max=nstep_use, n_read=n_scaf, includeMis=includeMis, getStepsPerFrame=True)
 		first_hyb_times_scaled_allSim[i] = utils.calcFirstHybTimes(hyb_status_allSim[i], n_scaf)
 		
 		### adjustments for beads with no complements
 		if not includeMis:
 			hyb_status_allSim[i,:,is_noCompScaf] = -1
 			first_hyb_times_scaled_allSim[i,is_noCompScaf] = -1
-
-		### check consistency of step frequency
-		if i == 0: dstep = dstep_indiv
-		if dstep_indiv != dstep:
-			print("Flag: inconsistent dump frequencies between simulation copies, not analyzing averaged data.")
-			consistentDstep = False
 
 		### write individual simulation files
 		if writeIndiv:
@@ -130,11 +128,11 @@ def main():
 			colors = propScafToStap(hyb_status_allSim[i], complements, strands, status_avg_type)
 
 			### write output
-			writeAtomDump(outDatFile, dbox3, r, colors, dstep_indiv)
+			writeAtomDump(outDatFile, dbox3, r, colors, steps_per_frame)
 			if not noOvito: writeOvito(ovitoFile, outGeoFile, outDatFile)
 
 	### averaged hybridization times
-	if nsim > 1 and consistentDstep:
+	if nsim > 1 and consistentStepsPerFrame:
 
 		### output files
 		outGeoFile = "analysis/hyb_times_geometry.in"
@@ -148,7 +146,7 @@ def main():
 		colors = propScafToStap(hyb_status_avg, complements, strands, status_avg_type)
 
 		### write output
-		writeAtomDump(outDatFile, dbox3, r, colors, dstep)
+		writeAtomDump(outDatFile, dbox3, r, colors, steps_per_frame)
 		if not noOvito: writeOvito(ovitoFile, outGeoFile, outDatFile)
 
 
@@ -156,7 +154,7 @@ def main():
 ### File Handlers
 
 ### write lammps-style trajectory for stationairy points with changing colors
-def writeAtomDump(outDatFile, dbox3, r, colors, dstep):
+def writeAtomDump(outDatFile, dbox3, r, colors, steps_per_frame):
 	nstep = colors.shape[0]
 	npoint = r.shape[0]
 	len_npoint = len(str(npoint))
@@ -164,7 +162,7 @@ def writeAtomDump(outDatFile, dbox3, r, colors, dstep):
 	len_dbox3 = len(str(int(max(dbox3)/2)))
 	with open(outDatFile,'w') as f:
 		for i in range(nstep):
-			f.write(f"ITEM: TIMESTEP\n{i*dstep}\n")
+			f.write(f"ITEM: TIMESTEP\n{i*steps_per_frame}\n")
 			f.write(f"ITEM: NUMBER OF ATOMS\n{npoint}\n")
 			f.write(f"ITEM: BOX BOUNDS pp pp pp\n")
 			f.write(f"-{dbox3[0]/2:<{len_dbox3+3}.2f} {dbox3[0]/2:<{len_dbox3+3}.2f} xlo xhi\n")

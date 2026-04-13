@@ -16,8 +16,8 @@ import copy
   # must also shift the other end.
 # if either side of a crossover has no complement or the crossover is misaligned,
   # the crossover is off-lattice, and thus the ends shift independently.
-# scafLoops and stapLoops are relics of old code, and this if they contain
-  # any values, they are removed and a warning is printed.
+# scafLoops and stapLoops are relics of old caDNAno versions, and this if they
+  # are found containing any values, they are removed and a warning is printed.
 
 
 ################################################################################

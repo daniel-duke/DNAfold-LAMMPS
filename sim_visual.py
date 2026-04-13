@@ -141,7 +141,7 @@ def main():
 		if doUnification:
 
 			### read data
-			points, _, dbox, dstep = ars.readAtomDump(datFile, coarse_time=coarse_time, ignorePBC=True, getDstep=True)
+			points, _, dbox, steps_per_frame = ars.readAtomDump(datFile, coarse_time=coarse_time, ignorePBC=True, getStepsPerFrame=True)
 
 			### calculations
 			points_unified = unifyTrajectory(points, dbox, strands, complements, n_scaf, r12_cut_hyb)
@@ -149,7 +149,7 @@ def main():
 
 			### write data
 			outDatFile = simFolds[nsim-i-1] + "analysis/trajectory_unified.dat";
-			writeAtomDump(outDatFile, dbox, points_final, strands, dstep)
+			ars.writeAtomDump(outDatFile, dbox, points_final, strands, steps_per_frame, setColor=False)
 			datFile = outDatFile
 
 		### align trajectory
@@ -158,7 +158,7 @@ def main():
 			### read data
 			hybFile = simFolds[nsim-i-1] + "analysis/hyb_status.dat"
 			hyb_status = utils.readHybStatus(hybFile, sizes, coarse_time=coarse_time)
-			points, _, dbox, dstep = ars.readAtomDump(datFile, coarse_time=coarse_time, ignorePBC=True, getDstep=True)
+			points, _, dbox, steps_per_frame = ars.readAtomDump(datFile, coarse_time=coarse_time, ignorePBC=True, getStepsPerFrame=True)
 
 			### calculations
 			points_aligned = alignTrajectory(points, hyb_status, dbox, strands, complements, n_scaf, align_type, align_cut, r12_cut_hyb, r_ideal)
@@ -166,7 +166,7 @@ def main():
 
 			### write data
 			outDatFile = simFolds[nsim-i-1] + "analysis/trajectory_aligned.dat";
-			writeAtomDump(outDatFile, dbox, points_final, strands, dstep)
+			ars.writeAtomDump(outDatFile, dbox, points_final, strands, steps_per_frame, setColor=False)
 			datFile = outDatFile
 
 		### add trajectory to pipeline
@@ -236,30 +236,6 @@ def readConn(connFile):
 	circularScaf = params['circularScaf']
 	scaf_shift = 0 if circularScaf else params['scaf_shift']
 	return strands, sizes, complements, n_scaf, scaf_shift
-
-
-### write lammps-style atom dump
-def writeAtomDump(outDatFile, dbox, points, col2s, dump_every):
-	nstep = points.shape[0]
-	npoint = points.shape[1]
-	len_npoint = len(str(npoint))
-	len_ncol2 = len(str(max(col2s)))
-	len_dbox = len(str(int(dbox/2)))
-	with open(outDatFile, 'w') as f:
-		for i in range(nstep):
-			f.write(f"ITEM: TIMESTEP\n{i*dump_every}\n")
-			f.write(f"ITEM: NUMBER OF ATOMS\n{npoint}\n")
-			f.write(f"ITEM: BOX BOUNDS pp pp pp\n")
-			f.write(f"-{dbox/2:{len_dbox+3}.2f} {dbox/2:{len_dbox+3}.2f} xlo xhi\n")
-			f.write(f"-{dbox/2:{len_dbox+3}.2f} {dbox/2:{len_dbox+3}.2f} ylo yhi\n")
-			f.write(f"-{dbox/2:{len_dbox+3}.2f} {dbox/2:{len_dbox+3}.2f} zlo zhi\n")
-			f.write("ITEM: ATOMS id mol xs ys zs\n")
-			for j in range(npoint):
-				f.write(f"{j+1:<{len_npoint}} " + \
-						f"{col2s[j]:<{len_ncol2}}  " + \
-						f"{points[i,j,0]/dbox+1/2:11.8f} " + \
-						f"{points[i,j,1]/dbox+1/2:11.8f} " + \
-						f"{points[i,j,2]/dbox+1/2:11.8f}\n")
 
 
 ################################################################################

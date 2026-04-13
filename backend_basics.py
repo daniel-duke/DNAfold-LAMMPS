@@ -135,7 +135,7 @@ def submain(simFold, datFileName, bondsFileName, strands, sizes, bonds_backbone,
 
 	### read trajectory
 	datFile = simFold + datFileName
-	points, _, dbox, dstep  = ars.readAtomDump(datFile, nstep_skip, coarse_time, nstep_max=nstep_max, getDstep=True)
+	points, _, dbox, steps_per_frame  = ars.readAtomDump(datFile, nstep_skip, coarse_time, nstep_max=nstep_max, getStepsPerFrame=True)
 
 	### center trajectory
 	points_centered = ars.centerPointsMolecule(points, strands, dbox, center=1, unwrap=True)
@@ -145,7 +145,7 @@ def submain(simFold, datFileName, bondsFileName, strands, sizes, bonds_backbone,
 
 	### write geometry and trajectory
 	ars.writeGeo(outGeoFile, dbox, points_centered[0], strands, colors, bonds_backbone)
-	writeAtomDump(outDatFile, dbox, points_centered, strands, dstep)
+	ars.writeAtomDump(outDatFile, dbox, points_centered, strands, steps_per_frame, setColor=False)
 
 	### read bonds dump
 	bondsFile = simFold + bondsFileName
@@ -153,7 +153,7 @@ def submain(simFold, datFileName, bondsFileName, strands, sizes, bonds_backbone,
 
 	### hybridization analysis
 	hyb_status = calcHybStatus(bonds, dbox, n_scaf, sizes, complements, btypes_hyb)
-	writeHybStatus(outHybFile, hyb_status, dstep)
+	writeHybStatus(outHybFile, hyb_status, steps_per_frame)
 
 
 ################################################################################
@@ -272,7 +272,7 @@ def writeConn(outConnFile, strands, sizes, bonds_backbone, complements, n_scaf, 
 
 
 ### write lammps-style atom dump
-def writeAtomDump(outDatFile, dbox, points, col2s, dstep):
+def writeAtomDump(outDatFile, dbox, points, col2s, steps_per_frame):
 	nstep = points.shape[0]
 	npoint = points.shape[1]
 	len_npoint = len(str(npoint))
@@ -280,7 +280,7 @@ def writeAtomDump(outDatFile, dbox, points, col2s, dstep):
 	len_dbox = len(str(int(dbox/2)))
 	with open(outDatFile, 'w') as f:
 		for i in range(nstep):
-			f.write(f"ITEM: TIMESTEP\n{i*dstep}\n")
+			f.write(f"ITEM: TIMESTEP\n{i*steps_per_frame}\n")
 			f.write(f"ITEM: NUMBER OF ATOMS\n{npoint}\n")
 			f.write(f"ITEM: BOX BOUNDS pp pp pp\n")
 			f.write(f"-{dbox/2:{len_dbox+3}.2f} {dbox/2:{len_dbox+3}.2f} xlo xhi\n")
@@ -296,12 +296,12 @@ def writeAtomDump(outDatFile, dbox, points, col2s, dstep):
 
 
 ### write hybridization status file
-def writeHybStatus(outHybFile, hyb_status, dstep):
+def writeHybStatus(outHybFile, hyb_status, steps_per_frame):
 	nstep = hyb_status.shape[0]
 	nbead = hyb_status.shape[1]
 	with open(outHybFile, 'w') as f:
 		for i in range(nstep):
-			f.write(f"TIMESTEP {i*dstep}\n")
+			f.write(f"TIMESTEP {i*steps_per_frame}\n")
 			for j in range(nbead):
 				f.write(f"{j+1} {int(hyb_status[i,j,0])} {int(hyb_status[i,j,1])} {hyb_status[i,j,2]:0.2f}\n")
 
