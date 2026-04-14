@@ -1,4 +1,4 @@
-import arsenal as ars
+import armament as ars
 import utils
 import numpy as np
 from scipy.stats import linregress
@@ -21,7 +21,7 @@ def main():
 	nT = 5
 
 	### random seed
-	np.random.seed(1)
+	np.random.seed(42)
 
 	### get source sequences
 	m13file = "m13mp18.txt"
@@ -67,22 +67,23 @@ def main():
 	slope, intercept = linregress(T,deltaG_med)[:2]
 
 	### that little something extra
-	ars.magicPlot(pubReady=True)
+	ars.magicPlot()
 
 	### plot for individual sequences
-	for i in range(nseq):
-		ars.plotLine(T, deltaG[:,:10], figLabel="E Lines", Xlabel="T [$^{\\circ}$C]", Ylabel="$\\Delta G_{hyb}$ [kcal/mol]")
+	ars.initFig("E Lines", "T [$^{\\circ}$C]", "$\\Delta G_{hyb}$ [kcal/mol]")
+	ars.plotLine(T, deltaG[:,:10], "E Lines")
 
 	### plot distribution trends
-	ars.plotDists(deltaG, T, figLabel="T Dists", Xlabel="T [$^{\\circ}$C]", Ylabel="$\\Delta G_{hyb}$ [kcal/mol]", plotViolin=True)
-	ars.plotLine(T, slope*T+intercept, figLabel="T Dists")
+	ars.initFig("T Dists", "T [$^{\\circ}$C]", "$\\Delta G_{hyb}$ [kcal/mol]")
+	ars.plotDists(deltaG, "T Dists", X=T, plotViolin=True)
+	ars.plotLine(T, slope*T+intercept, "T Dists")
 
 	### report trend line
 	print("Trend line parameters:")
 	print(f"slope      = {slope:.4f} kcal/mol/K")
 	print(f"intercept  = {intercept:.2f} kcal/mol")
 
-	### save figure
+	### display
 	plt.show()
 
 

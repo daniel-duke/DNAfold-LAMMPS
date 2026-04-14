@@ -116,7 +116,7 @@ def main():
 		### loop through simulations
 		first_hyb_times_scaled_allSim = np.zeros((nsim,n_scaf))
 		n_hyb_frac_allSim = np.zeros((nsim,nstep_use))
-		S_allSim = np.zeros((nsim,nstep_use))
+		Crys_allSim = np.zeros((nsim,nstep_use))
 		for i in range(nsim):
 
 			### calculate hyb times
@@ -128,23 +128,22 @@ def main():
 			### calculate crystallinity
 			datFile = simFolds[i] + "analysis/trajectory_centered.dat"
 			points, _, dbox = ars.readAtomDump(datFile, nstep_skip, coarse_time, bdis=list(range(1,n_scaf+1)), nstep_max=nstep_use)
-			S_allSim[i] = utils.calcCrystallinity(points, dbox)
+			Crys_allSim[i] = utils.calcCrystallinity(points, dbox)
 
 		### store results
 		with open(resFile, 'wb') as f:
-			pickle.dump([first_hyb_times_scaled_allSim, n_hyb_frac_allSim, S_allSim, strands, bonds_backbone, complements, n_scaf, scaf_shift, steps_per_frame], f)
+			pickle.dump([first_hyb_times_scaled_allSim, n_hyb_frac_allSim, Crys_allSim, strands, bonds_backbone, complements, n_scaf, scaf_shift, steps_per_frame], f)
 
 	### load results
 	else:
 		cucumber = ars.unpickle(resFile, [2,2,2,1,2,2,0,0,0])
-		[first_hyb_times_scaled_allSim, n_hyb_frac_allSim, S_allSim, strands, bonds_backbone, complements, n_scaf, scaf_shift, steps_per_frame] = cucumber
+		[first_hyb_times_scaled_allSim, n_hyb_frac_allSim, Crys_allSim, strands, bonds_backbone, complements, n_scaf, scaf_shift, steps_per_frame] = cucumber
 
 		### trim steps
-		nstep_pkl = S_allSim.shape[1]
+		nstep_pkl = Crys_allSim.shape[1]
 		nstep_use = nstep_pkl if nstep_max == 0 else min([nstep_pkl,nstep_max+1])
-		first_hyb_times_scaled_allSim = first_hyb_times_scaled_allSim[:,:nstep_use]
 		n_hyb_frac_allSim = n_hyb_frac_allSim[:,:nstep_use]
-		S_allSim = S_allSim[:,:nstep_use]
+		Crys_allSim = Crys_allSim[:,:nstep_use]
 
 
 ################################################################################
@@ -156,9 +155,9 @@ def main():
 	### select product quality variable for hybridization correlation
 	nstep_skip = max([0, nstep_use - (int(tail/utils.getTimeStep(steps_per_frame))+1) ])
 	if corr_var == 'final_n_hyb':
-		product_quality = np.mean(n_hyb_frac_allSim[:,nstep_skip:nstep_use],axis=1)
+		product_quality = np.mean(n_hyb_frac_allSim[:,nstep_skip:],axis=1)
 	elif corr_var == 'final_S':
-		product_quality =  np.mean(S_allSim[:,nstep_skip:nstep_use],axis=1)
+		product_quality =  np.mean(Crys_allSim[:,nstep_skip:],axis=1)
 	else:
 		print("Error: Unknown correlation variable.\n")
 		sys.exit()
@@ -183,6 +182,9 @@ def main():
 	if not noOvito:
 		ovitoFile = "analysis/vis_hybCorr.ovito"
 		writeOvito(ovitoFile, outGeoFile)
+
+	### what a beautiful day
+	ars.magicPlot()
 
 	### report correlations
 	if report is not None:
@@ -244,7 +246,6 @@ def plotCorrHist(first_hyb_times_scaled_allSim, product_quality, strands, comple
 	### plot
 	nbin = 10
 	Alim = [-1,1]
-	ars.magicPlot()
 	ars.plotHist(hybCorr_strand,      figLabel="Corr Hist", nbin=nbin, Alim_bin=Alim, useDensity=True, label="Original Data")
 	ars.plotHist(hybCorr_strand_rand, figLabel="Corr Hist", nbin=nbin, Alim_bin=Alim, useDensity=True, plotBins=False, plotLine=True, color='k', label="Randomized")
 	plt.legend()
@@ -394,7 +395,6 @@ def linReg(X, y):
 	print(f"R-squared (R²): {r2:0.4f}")
 
 	# Plot predicted vs actual
-	ars.magicPlot()
 	plt.figure("Lin Reg")
 	plt.scatter(y_test, y_pred)
 	plt.xlabel("True values")
@@ -425,7 +425,6 @@ def lasso(X, y):
 	print(f"Best alpha: {lasso.alpha:0.4f}")
 
 	# Plot predicted vs actual
-	ars.magicPlot()
 	plt.figure("Lasso")
 	plt.scatter(y_test, y_pred)
 	plt.xlabel("True values")
@@ -461,7 +460,6 @@ def linRegPCA(X, y):
 	print(f"Number of PCA components used: {pca.n_components_}")
 
 	# Plot predicted vs actual
-	ars.magicPlot()
 	plt.figure("Lin Reg PCA")
 	plt.scatter(y_test, y_pred)
 	plt.xlabel("True values")
@@ -497,7 +495,6 @@ def lassoPCA(X, y):
 	print(f"Best alpha: {lasso.alpha_:0.4f}")
 
 	# Plot predicted vs actual
-	ars.magicPlot()
 	plt.figure("Lasso PCA")
 	plt.scatter(y_test, y_pred)
 	plt.xlabel("True values")
@@ -522,12 +519,11 @@ def mlp(X, y):
 	r2 = r2_score(y_test, y_pred)
 
 	# Metrics
-	print(f"\nMPL Performance:")
+	print(f"\nMLP Performance:")
 	print(f"MSE: {mse:0.4f}")
 	print(f"R²: {r2:0.4f}")
 
 	# Plot predicted vs actual
-	ars.magicPlot()
 	plt.figure("MLP")
 	plt.scatter(y_test, y_pred)
 	plt.xlabel("True Values")

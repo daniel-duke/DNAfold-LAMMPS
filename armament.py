@@ -120,34 +120,16 @@ def readAtomDump(datFile, nstep_skip=0, coarse_time=1, bdis='all', coarse_points
 
 ### extract number of steps from lammps-style trajectory
 def getNstep(datFile, nstep_skip=0, coarse_time=1):
-
-	### load trajectory file
 	ars.checkFileExist(datFile, "trajectory")
 	with open(datFile, 'r') as f:
-		content = f.readlines()
-
-	### extract dump frequency
-	nbd_total = int(content[3].split()[0])
-	nstep_recorded = int(len(content)/(nbd_total+9))
-	nstep_trimmed = int((nstep_recorded-nstep_skip-1)/coarse_time)+1
+		for i, line in enumerate(f):
+			if i == 3:
+				nbd_total = int(line.split()[0])
+				break
+		nlines = i + 1 + sum(1 for _ in f)
+	nstep_recorded = int(nlines / (nbd_total + 9))
+	nstep_trimmed = int((nstep_recorded - nstep_skip - 1) / coarse_time) + 1
 	return nstep_trimmed
-
-
-### extract effective dump every from lammps-style trajectory
-def getStepsPerFrame(datFile, coarse_time=1):
-
-	### load trajectory file
-	ars.checkFileExist(datFile, "trajectory")
-	with open(datFile, 'r') as f:
-		content = f.readlines()
-
-	### extract dump frequency
-	nbd_total = int(content[3].split()[0])
-	if len(content) > nbd_total+10:
-		steps_per_frame = int(content[nbd_total+10].split()[0]) - int(content[1].split()[0])
-	else:
-		steps_per_frame = 0
-	return steps_per_frame*coarse_time
 
 
 ### read the given columns from a dump file
@@ -545,7 +527,7 @@ def writeGeo(geoFile, dbox3, r, molecules='auto', types='auto', bonds=None, angl
 	elif not ars.isinteger(natomType):
 		print("Flag: Not writing geometry file - natomType must be 'auto' or integer.")
 		return
-	if isinstance(nbondType, str) and nbondType == 'auto':\
+	if isinstance(nbondType, str) and nbondType == 'auto':
 		nbondType = int(max(bonds[:,0])) if nbond else 0
 	elif not ars.isinteger(nbondType):
 		print("Flag: Not writing geometry file - nbondType must be 'auto' or integer.")
@@ -731,11 +713,11 @@ def unpickle(pklFile, dims=None, hushExtraFlag=False):
 def magicPlot(pubReady=False, useTex=False, **kwargs):
 
 	### additional keyword args
-	font		= None	if 'font' not in kwargs else kwargs['font']
-	size		= (8,6)	if 'size' not in kwargs else kwargs['size']
-	autoBox		= False	if 'autoBox' not in kwargs else kwargs['autoBox']
-	shift_x		= 0		if 'shift_x' not in kwargs else kwargs['shift_x']
-	shift_y		= 0		if 'shift_y' not in kwargs else kwargs['shift_y']
+	font		= None		if 'font' not in kwargs else kwargs['font']
+	size		= (8,6)		if 'size' not in kwargs else kwargs['size']
+	setBox		= 'auto'	if 'setBox' not in kwargs else kwargs['setBox']
+	shift_x		= 0			if 'shift_x' not in kwargs else kwargs['shift_x']
+	shift_y		= 0			if 'shift_y' not in kwargs else kwargs['shift_y']
 	
 	### determine font size
 	if not pubReady:
@@ -749,6 +731,11 @@ def magicPlot(pubReady=False, useTex=False, **kwargs):
 			font = 'Helvetica'
 		else:
 			font = 'Times'
+
+	### determine whether to set box
+	setBox = False
+	if size == (8,6):
+		setBox = True
 
 	### set default magic settings
 	params = {
@@ -769,7 +756,7 @@ def magicPlot(pubReady=False, useTex=False, **kwargs):
 	}
 	plt.rcParams.update(params)
 
-	if not autoBox:
+	if setBox:
 		params = {
 			'figure.subplot.left'		: (0.125*8+shift_x)/size[0],
 			'figure.subplot.right'		: (0.9*8+shift_x)/size[0],
@@ -872,7 +859,8 @@ def plotLine(X, Y, figLabel='auto', Xlabel=None, Ylabel=None, Xlim=None, Ylim=No
 	### numpify data
 	A = np.asarray(X, dtype=float)
 	Y = np.asarray(Y, dtype=float)
-	E = np.asarray(E, dtype=float)
+	if E is not None:
+		E = np.asarray(E, dtype=float)
 
 	### process marker
 	if isinstance(markeredgewidth, str) and markeredgewidth == 'auto':
@@ -900,7 +888,7 @@ def plotLine(X, Y, figLabel='auto', Xlabel=None, Ylabel=None, Xlim=None, Ylim=No
 	### plot errorbars
 	if E is not None:
 		if not shadeE:
-			plt.errorbar(X, Y, E, fmt='none', ecolor=errcolor, capsize=errcapsize, linewidth=errlinewidth, capthick=errlinewidth)
+			plt.errorbar(X, Y, E, fmt='none', ecolor=errcolor, capsize=errcapsize, elinewidth=errlinewidth, capthick=errlinewidth)
 		else:
 			plt.fill_between(X, Y-E, Y+E, color=errcolor, alpha=0.2, linewidth=0)
 
@@ -1095,7 +1083,7 @@ def plotHist(A, figLabel='auto', Alabel=None, nbin='auto', Alim_bin='auto', Alim
 	if isinstance(Alim_bin, str) and Alim_bin == 'auto':
 		Alim_bin = [ min(A), max(A) ]
 		if Alim_bin[0] == Alim_bin[1]:
-			print("Flag: Skipping hitogram plot - all values are the same.")
+			print("Flag: Skipping histogram plot - all values are the same.")
 			return
 	elif not ars.isarray(Alim_bin) or len(Alim_bin) != 2:
 		print("Flag: Skipping histogram plot - variable limits must be either 'auto' or 2-element array.")
@@ -1236,12 +1224,6 @@ def plotHist(A, figLabel='auto', Alabel=None, nbin='auto', Alim_bin='auto', Alim
 
 	### initialize figure
 	ars.initFig(figLabel, Alabel, Ylabel, Alim_plot, None, title, ax, "Hist")
-
-	### set y-axis limits
-	if ylim is not None:
-		plt.ylim(bottom=Ylim[0])
-		if Ylim[1] != 0:
-			plt.ylim(top=Ylim[1])
 
 	### plot data as bins
 	if plotBins:
@@ -1415,6 +1397,12 @@ def plotHist(A, figLabel='auto', Alabel=None, nbin='auto', Alim_bin='auto', Alim
 			line.set_color(std_color)
 		if std_label is not None:
 			line.set_label(f"{std_label} = {std:0.2f}")
+
+	### set y-axis limits
+	if Ylim is not None:
+		plt.ylim(bottom=Ylim[0], auto=True)
+		if Ylim[1] != 0:
+			plt.ylim(top=Ylim[1])
 
 	### create legend
 	if legend:

@@ -138,7 +138,7 @@ def readCopies(copiesFile):
 def getPositionSource(cadFile, oxFiles, geoFile):
 
 	### determine potential sources
-	cadnano	= (cadFile is not None and not oxFiles is not None)
+	cadnano	= (cadFile is not None and oxFiles is None)
 	oxdna	= (cadFile is not None and not oxFiles is None)
 	lammps	= (geoFile is not None)
 
@@ -258,14 +258,14 @@ def readHybStatus(hybFile, sizes, nstep_skip=0, coarse_time=1, nstep_max='all', 
 
 ### extract steps per frame from hyb status file
 def getStepsPerFrameHyb(hybFile, coarse_time=1):
-    ars.checkFileExist(hybFile, "hybridization status")
-    with open(hybFile, 'r') as f:
-        next(f)  # skip line 0
-        for line in f:
-            if not ars.isnumber(line.split()[0]):
-                steps_per_frame = int(line.split()[1])
-                break
-    return steps_per_frame*coarse_time
+	ars.checkFileExist(hybFile, "hybridization status")
+	with open(hybFile, 'r') as f:
+		next(f)
+		for line in f:
+			if not ars.isnumber(line.split()[0]):
+				steps_per_frame = int(line.split()[1])
+				break
+	return steps_per_frame*coarse_time
 
 
 ### get steps per frame from batch of simulations (throwing error if inconsistent)
@@ -328,7 +328,6 @@ def setOvitoBasics(pipeline):
 	### third viewport camera
 	viewport = scene.viewports[2]
 	viewport.type = Viewport.Type.PERSPECTIVE
-	viewport
 	viewport.camera_dir = (-1,0,0)
 	viewport.camera_up = (0,-1,0)
 	viewport.zoom_all()
@@ -336,8 +335,8 @@ def setOvitoBasics(pipeline):
 	### fourth viewport camera
 	viewport = scene.viewports[3]
 	viewport.type = Viewport.Type.PERSPECTIVE
-	viewport.camera_up = (0,-1,0)
 	viewport.camera_dir = (-1,1,1)
+	viewport.camera_up = (0,-1,0)
 	viewport.zoom_all()
 
 	### results
@@ -361,23 +360,15 @@ def calcFirstHybTimes(hyb_status, n_scaf):
 ### calcualte crystallinity of a chain
 def calcCrystallinity(points, dbox):
 	nstep = points.shape[0]
-	n_scaf = points.shape[1]
 	S = np.zeros(nstep)
 	for i in range(nstep):
-		dX = np.zeros((n_scaf-1,3))
-		for j in range(n_scaf-1):
-			dX[j] = ars.applyPBC( points[i,j+1] - points[i,j], dbox )
-		Q_val = np.zeros((n_scaf-1,3,3))
-		for j in range(n_scaf-1):
-			dX_mag = np.linalg.norm(dX[j])
-			if dX_mag != 0:
-				for m in range(3):
-					for n in range(3):
-						v1 = dX[j,m] / dX_mag
-						v2 = dX[j,n] / dX_mag
-						Q_val[j,m,n] = 3/2*v1*v2 - 1/2*(i==j)
-		Q = np.mean(Q_val, axis=0)
-		S[i] = np.max(np.linalg.eigvals(Q).real) - 1/2
+		dir_vecs = ars.applyPBC( points[i,1:] - points[i,:-1], dbox )
+		norms = np.linalg.norm(dir_vecs, axis=1, keepdims=True)
+		dir_vecs /= norms
+		outer = np.einsum('ki,kj->kij', dir_vecs, dir_vecs)
+		Q = 1.5 * outer.mean(axis=0) - 0.5 * np.eye(3)
+		eigenvalues = np.linalg.eigvalsh(Q)
+		S[i] = eigenvalues.max()
 	return S
 
 
@@ -732,7 +723,7 @@ def buildDNAfoldModel(cadFile):
 	### initial calculations
 	print("Building DNAfold model...")
 
-	### initialze interaction and geometry arrays
+	### initialize interaction and geometry arrays
 	strands = []
 	complements = []
 	vstrands = []

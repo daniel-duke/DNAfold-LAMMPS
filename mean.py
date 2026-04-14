@@ -55,12 +55,15 @@ def main():
 	for i in range(nsim):
 		datFile = simFolds[i] + "analysis/trajectory_centered.dat"
 		nstep_allSim[i] = ars.getNstep(datFile)
-	nstep_use = min(nstep_allSim)
+	nstep_min = min(nstep_allSim)
 
 	### calculate step range
-	nstep_skip = 0
 	if tail is not None:
-		nstep_skip = max([0, nstep_use - (int(tail/utils.getTimeStep(steps_per_frame))+1) ])
+		nstep_skip = max([0, nstep_min - (int(tail/utils.getTimeStep(steps_per_frame))+1) ])
+		nstep_use = nstep_min - nstep_skip
+	else:
+		nstep_skip = 0
+		nstep_use = nstep_min
 
 	### loop through simulation
 	for i in range(nsim):

@@ -77,14 +77,14 @@ def main():
 	if not noOvito:
 		ovitoFile = outFold + "vis_ideal.ovito"
 		figFile = outFold + "vis_ideal_" + win_render + ".png" if win_render is not None else None
-		writeOvito(ovitoFile, outGeoFile, figFile, hideStap, win_render, dbox3)
+		writeOvito(ovitoFile, outGeoFile, figFile, hideStap, win_render)
 
 
 ################################################################################
 ### File Handlers
 
 ### write session state vito file that visualizes the geometry
-def writeOvito(ovitoFile, outGeoFile, figFile, hideStap, win_render, dbox3):
+def writeOvito(ovitoFile, outGeoFile, figFile, hideStap, win_render):
 
 	### import ovito
 	from ovito import scene

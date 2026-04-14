@@ -308,7 +308,7 @@ def propScafToStapSingle(prop_scaf, strands, complements, avg_type):
 				prop[bi] = prop_scaf[complements[bi][0]-1]
 			else:
 				print("Error: All staple beads must have scaffold complement if individually assigning scaffold to staple poperties.")
-				syss.exit()
+				sys.exit()
 
 	### merge somehow
 	elif avg_type == 'avg' or avg_type == 'min' or avg_type == 'max':

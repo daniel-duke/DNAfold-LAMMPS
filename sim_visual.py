@@ -61,7 +61,6 @@ def main():
 	geoFile = args.geoFile
 	coarse_time = args.coarse_time
 	noOvito = args.noOvito
-	geoFile = args.geoFile
 	hideStap = args.hideStap
 	win_render = args.win_render
 	frame_rate = args.frame_rate

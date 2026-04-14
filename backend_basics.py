@@ -186,8 +186,6 @@ def processGeo(geoFile):
 def readHybParams(hybFile, nbead):
 	complements = [[] for _ in range(nbead)]
 	btypes_hyb = []
-	inTypeseSction = False
-	inPairsSection = False
 
 	### read file
 	with open(hybFile, 'r') as f:
@@ -198,7 +196,7 @@ def readHybParams(hybFile, nbead):
 			if not line or line.startswith("#"):
 				continue
 
-			### identiry types sections
+			### identify types sections
 			if line.upper() == "TYPES":
 				inSection = "types"
 				continue
