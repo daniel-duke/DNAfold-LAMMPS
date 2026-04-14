@@ -24,11 +24,11 @@ def main():
 
 	### get arguments
 	parser = argparse.ArgumentParser()
-	parser.add_argument('--copiesFile',	type=str,	default=None,	help='name of copies file (first column - simulation folder names; second column - random seeds)')
-	parser.add_argument('--simFold',	type=str,	default=None,	help='name of simulation folder, used if no copies file, defaults to current folder')
-	parser.add_argument('--nstep',		type=float,	required=True,	help='number of simulation steps')
-	parser.add_argument('--astapFile',	type=str,	default=None,	help='if adding staples, path to add staple file')
-	parser.add_argument('--rseed',		type=int,	default=None,	help='random seed, used for initializing positions if adding staples and random seeds not found in copies file')
+	parser.add_argument('--copiesFile',	type=str, default=None,		help='name of copies file (first column - simulation folder names; second column - random seeds)')
+	parser.add_argument('--simFold',	type=str, default=None,		help='name of simulation folder, used if no copies file, defaults to current folder')
+	parser.add_argument('--nstep',		type=float, required=True,	help='number of simulation steps')
+	parser.add_argument('--astapFile',	type=str, default=None,		help='if adding staples, path to add staple file')
+	parser.add_argument('--rseed',		type=int, default=None,		help='random seed, used for initializing positions if adding staples and random seeds not found in copies file')
 
 	### parameters
 	r12_eq = 2.72				# if adding staples, equilibrium bead separation

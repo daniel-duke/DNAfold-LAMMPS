@@ -1,13 +1,6 @@
 import armament as ars
 import utils
 import argparse
-from ovito import scene
-from ovito.io import import_file
-from ovito.vis import Viewport, SimulationCellVis
-from ovito.modifiers import LoadTrajectoryModifier
-from ovito.modifiers import ComputePropertyModifier
-from ovito.modifiers import ColorCodingModifier
-from ovito.modifiers import DeleteSelectedModifier
 import matplotlib.pyplot as plt
 import numpy as np
 import pickle
@@ -33,16 +26,17 @@ def main():
 
 	### get arguments
 	parser = argparse.ArgumentParser()
-	parser.add_argument('--copiesFile',			type=str,	default=None,	help='name of copies file (first column - simulation folder names)')	
-	parser.add_argument('--simFold',			type=str,	default=None,	help='name of simulation folder, used if no copies file, defaults to current folder')
-	parser.add_argument('--cadFile',			type=str,	required=True,	help='name of caDNAno file, for initializimg positions')
-	parser.add_argument('--topFile',			type=str, 	default=None,	help='if using oxdna positions, name of topology file')
-	parser.add_argument('--confFile',			type=str, 	default=None,	help='if using oxdna positions, name of conformation file')
-	parser.add_argument('--nstep_max',			type=float,	default=0,		help='max number of extracted steps to use, excluding initial frame (0 for all)')
-	parser.add_argument('--includeMis',			type=int,	default=False,	help='whether to count misbonds as hybridizations')
-	parser.add_argument('--writeIndiv',			type=int,	default=False,	help='whether to write individual hybridization trajectories')
-	parser.add_argument('--time_avg_type',		type=str,	default='max',	help='how to merge individual bead hyb times for each staple (indiv, avg, max, min)')
-	parser.add_argument('--status_avg_type',	type=str,	default='min',	help='how to merge individual bead hyb status for each staple (indiv, avg, max, min)')
+	parser.add_argument('--copiesFile',			type=str, default=None,		help='name of copies file (first column - simulation folder names)')	
+	parser.add_argument('--simFold',			type=str, default=None,		help='name of simulation folder, used if no copies file, defaults to current folder')
+	parser.add_argument('--cadFile',			type=str, required=True,	help='name of caDNAno file, for initializimg positions')
+	parser.add_argument('--topFile',			type=str, default=None,		help='if using oxdna positions, name of topology file')
+	parser.add_argument('--confFile',			type=str, default=None,		help='if using oxdna positions, name of conformation file')
+	parser.add_argument('--nstep_max',			type=float, default=0,		help='max number of extracted steps to use, excluding initial frame (0 for all)')
+	parser.add_argument('--includeMis',			action='store_true',		help='whether to count misbonds as hybridizations')
+	parser.add_argument('--writeIndiv',			action='store_true',		help='whether to write individual hybridization trajectories')
+	parser.add_argument('--time-avg-type',		type=str, default='max',	help='how to merge individual bead hyb times for each staple (indiv, avg, max, min)')
+	parser.add_argument('--status-avg-type',	type=str, default='min',	help='how to merge individual bead hyb status for each staple (indiv, avg, max, min)')
+	parser.add_argument('--noOvito',			action='store_true',		help='whether to write ovito session state file')
 
 	### set arguments
 	args = parser.parse_args()
@@ -56,6 +50,7 @@ def main():
 	writeIndiv = args.writeIndiv
 	time_avg_type = args.time_avg_type
 	status_avg_type = args.status_avg_type
+	noOvito = args.noOvito
 
 	### interpret input
 	if copiesFile is None:
@@ -137,7 +132,7 @@ def main():
 			ars.writeGeo(outGeoFile, dbox3, r, types=strands, charges=colors, bonds=bonds_backbone)
 			colors = propScafToStap(hyb_status_allSim[i], complements, strands, status_avg_type)
 			writeAtomDump(outDatFile, dbox3, r, colors, used_every_indiv)
-			writeOvito(ovitoFile, outGeoFile, outDatFile)
+			if not noOvito: writeOvito(ovitoFile, outGeoFile, outDatFile)
 
 	### averaged hybridization times
 	if nsim > 1 and consistentUsedEvery:
@@ -151,7 +146,7 @@ def main():
 		ars.writeGeo(outGeoFile, dbox3, r, types=strands, charges=colors, bonds=bonds_backbone)
 		colors = propScafToStap(hyb_status_avg, complements, strands, status_avg_type)
 		writeAtomDump(outDatFile, dbox3, r, colors, used_every)
-		writeOvito(ovitoFile, outGeoFile, outDatFile)
+		if not noOvito: writeOvito(ovitoFile, outGeoFile, outDatFile)
 
 
 ################################################################################
@@ -183,6 +178,14 @@ def writeAtomDump(outDatFile, dbox3, r, colors, dump_every):
 
 ### write session state ovito file that visualizes the geometry
 def writeOvito(ovitoFile, outGeoFile, outDatFile):
+
+	### import ovito
+	from ovito import scene
+	from ovito.io import import_file
+	from ovito.modifiers import LoadTrajectoryModifier
+	from ovito.modifiers import ComputePropertyModifier
+	from ovito.modifiers import ColorCodingModifier
+	from ovito.modifiers import DeleteSelectedModifier
 
 	### set colors
 	scaf_default_color = ars.getColor('purple')
@@ -303,7 +306,7 @@ def propScafToStapSingle(prop_scaf, strands, complements, avg_type):
 				prop[bi] = prop_scaf[complements[bi][0]-1]
 			else:
 				print("Error: All staple beads must have scaffold complement if individually assigning scaffold to staple poperties.")
-				syss.exit()
+				sys.exit()
 
 	### merge somehow
 	elif avg_type == 'avg' or avg_type == 'min' or avg_type == 'max':

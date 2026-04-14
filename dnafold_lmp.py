@@ -94,10 +94,10 @@ def main():
 
 		### get arguments
 		parser = argparse.ArgumentParser()
-		parser.add_argument('--inFile',		type=str,	required=True,	help='name of input file, which contains file names and parameters')
-		parser.add_argument('--copiesFile',	type=str,	default=None,	help='name of copies file (first column - simulation folder names; second (optional) column - random seeds)')
-		parser.add_argument('--simFold',	type=str,	default=None,	help='name of simulation folder, only used if no copies file, defaults to current folder')
-		parser.add_argument('--rseed',		type=int,	default=1,		help='random seed, for initializing positions and LAMMPS thermostat, only used if copies file does not contain random seeds')
+		parser.add_argument('--inFile',		type=str, required=True,	help='name of input file, which contains file names and parameters')
+		parser.add_argument('--copiesFile',	type=str, default=None,		help='name of copies file (first column - simulation folder names; second (optional) column - random seeds)')
+		parser.add_argument('--simFold',	type=str, default=None,		help='name of simulation folder, only used if no copies file, defaults to current folder')
+		parser.add_argument('--rseed',		type=int, default=1,		help='random seed, for initializing positions and LAMMPS thermostat, only used if copies file does not contain random seeds')
 		
 		### set arguments
 		args = parser.parse_args()

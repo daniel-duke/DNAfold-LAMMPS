@@ -26,15 +26,15 @@ def main():
 
 	### get arguments
 	parser = argparse.ArgumentParser()
-	parser.add_argument('--copiesFile',		type=str,	default=None,	help='name of copies file (first column - simulation folder names)')	
-	parser.add_argument('--simFold',		type=str,	default=None,	help='name of simulation folder, used if no copies file, defaults to current folder')
-	parser.add_argument('--geoFileName',	type=str,	default=None,	help='name of geometry file (default to geometry.in)')
-	parser.add_argument('--datFileName',	type=str,	default=None,	help='name of trajectory file (default to trajectory.dat)')
-	parser.add_argument('--nstep_skip',		type=float,	default=0,		help='number of recorded initial steps to skip')
-	parser.add_argument('--coarse_time',	type=int,	default=1,		help='coarse factor for time steps')
-	parser.add_argument('--nstep_max',		type=float,	default=0,		help='max number of recorded steps to use, excluding initial frame (0 for all)')
-	parser.add_argument('--misFile',		type=str,	default=None,	help='name of misbinding file, which contains cutoffs and energies')
-	parser.add_argument('--scaf_shift',		type=int,	default=0,		help='if linear scaffold, bead shift for cut location (only stored, not used for calculation)')
+	parser.add_argument('--copiesFile',		type=str, default=None,		help='name of copies file (first column - simulation folder names)')	
+	parser.add_argument('--simFold',		type=str, default=None,		help='name of simulation folder, used if no copies file, defaults to current folder')
+	parser.add_argument('--geoFileName',	type=str, default=None,		help='name of geometry file (default to geometry.in)')
+	parser.add_argument('--datFileName',	type=str, default=None,		help='name of trajectory file (default to trajectory.dat)')
+	parser.add_argument('--nstep-skip',		type=float, default=0,		help='number of recorded initial steps to skip')
+	parser.add_argument('--coarse-time',	type=int, default=1,		help='coarse factor for time steps')
+	parser.add_argument('--nstep-max',		type=float, default=0,		help='max number of recorded steps to use, excluding initial frame (0 for all)')
+	parser.add_argument('--misFile',		type=str, default=None,		help='name of misbinding file, which contains cutoffs and energies')
+	parser.add_argument('--scaf-shift',		type=int, default=0,		help='if linear scaffold, bead shift for cut location (only stored, not used for calculation)')
 
 	### analysis parameters
 	center = 1						# what to place at center (1 for scaffold)

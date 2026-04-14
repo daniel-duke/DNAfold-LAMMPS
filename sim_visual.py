@@ -1,11 +1,6 @@
 import armament as ars
 import utils
 import argparse
-from ovito import scene
-from ovito.io import import_file
-from ovito.modifiers import LoadTrajectoryModifier
-from ovito.modifiers import ComputePropertyModifier
-from ovito.modifiers import DeleteSelectedModifier
 import matplotlib.pyplot as plt
 import numpy as np
 import pickle
@@ -27,24 +22,24 @@ def main():
 
 	### get arguments
 	parser = argparse.ArgumentParser()
-	parser.add_argument('--copiesFile',		type=str,	default=None,	help='name of copies file (first column - simulation folder names)')	
-	parser.add_argument('--simFold',		type=str,	default=None,	help='name of simulation folder, used if no copies file, defaults to current folder')
-	parser.add_argument('--doUnification',	type=int,	default=False,	help='whether to unwrap the scaffold and place hybridized staples ')
-	parser.add_argument('--doAlignment',	type=int,	default=False,	help='whether to align the principal axes of the scaffold with the simulation box when sufficiently folded')
-	parser.add_argument('--align_type',		type=str,	default='rmsd',	help='if aligning, what method to use (rmsd, pcs)')
-	parser.add_argument('--align_cut',		type=float,	default=0.8,	help='if aligning, fraction of native scaffold hybridizations required to deem the scaffold "sufficiently folded"')
-	parser.add_argument('--axis_thetas',	type=arr,	default=0,		help='if aligning, rotation angles (in degrees) of the aligned positions about the three coordinate axes (x,y,z)')
-	parser.add_argument('--cadFile',		type=str,	default=None,	help='if aligning by RMSD, name of caDNAno file, for initializing positions')
-	parser.add_argument('--topFile',		type=str, 	default=None,	help='if aligning by RMSD and using oxdna positions, name of topology file')
-	parser.add_argument('--confFile',		type=str, 	default=None,	help='if aligning by RMSD and using oxdna positions, name of conformation file')
-	parser.add_argument('--coarse_time',	type=int,	default=1,		help='if unifying or aligning, coarse factor for time steps')
-	parser.add_argument('--hideStap',		type=int,	default=False,	help='whether to hide all staples from view, only showing scaffold')
-	parser.add_argument('--win_render',		type=str,	default=None,	help='what window to render (none, front, side_ortho, side_perspec, corner)')
-	parser.add_argument('--frame_rate',		type=float,	default=10,		help='if rendering, frame rate of movie (frames per second)')
-	parser.add_argument('--frame_start',	type=int,	default=0,		help='if rendering, first frame of the movie')
-	parser.add_argument('--frame_stop',		type=int,	default=None,	help='if rendering, last frame of the movie (None for last step)')
-	parser.add_argument('--coarse_frames',	type=int,	default=1,		help='if rendering, coarse factor for frames')
-	parser.add_argument('--saveOvito',		type=int,	default=True,	help='whether to save ovito session state file')
+	parser.add_argument('--copiesFile',		type=str, default=None,		help='name of copies file (first column - simulation folder names)')	
+	parser.add_argument('--simFold',		type=str, default=None,		help='name of simulation folder, used if no copies file, defaults to current folder')
+	parser.add_argument('--doUnification',	action='store_true',		help='whether to unwrap the scaffold and place hybridized staples ')
+	parser.add_argument('--doAlignment',	action='store_true',		help='whether to align the principal axes of the scaffold with the simulation box when sufficiently folded')
+	parser.add_argument('--align-type',		type=str, default='rmsd',	help='if aligning, what method to use (rmsd, pcs)')
+	parser.add_argument('--align-cut',		type=float, default=0.8,	help='if aligning, fraction of native scaffold hybridizations required to deem the scaffold "sufficiently folded"')
+	parser.add_argument('--axis-thetas',	type=float, nargs=3,		help='if aligning, rotation angles (in degrees) of the aligned positions about the three coordinate axes (x,y,z)')
+	parser.add_argument('--cadFile',		type=str, default=None,		help='if aligning by RMSD, name of caDNAno file, for initializing positions')
+	parser.add_argument('--topFile',		type=str,  default=None,	help='if aligning by RMSD and using oxdna positions, name of topology file')
+	parser.add_argument('--confFile',		type=str,  default=None,	help='if aligning by RMSD and using oxdna positions, name of conformation file')
+	parser.add_argument('--coarse-time',	type=int, default=1,		help='if unifying or aligning, coarse factor for time steps')
+	parser.add_argument('--noOvito',		action='store_true',		help='whether to write ovito session state file')
+	parser.add_argument('--hideStap',		action='store_true',		help='whether to hide all staples from view, only showing scaffold')
+	parser.add_argument('--win-render',		type=str, default=None,		help='what window to render (none, front, side_ortho, side_perspec, corner)')
+	parser.add_argument('--frame-rate',		type=float, default=10,		help='if rendering, frame rate of movie (frames per second)')
+	parser.add_argument('--frame-start',	type=int, default=0,		help='if rendering, first frame of the movie')
+	parser.add_argument('--frame-stop',		type=int, default=None,		help='if rendering, last frame of the movie (None for last step)')
+	parser.add_argument('--coarse-frames',	type=int, default=1,		help='if rendering, coarse factor for frames')
 
 	### analysis parameters
 	r12_cut_hyb = 2.0
@@ -67,22 +62,19 @@ def main():
 	confFile = args.confFile
 	coarse_time = args.coarse_time
 	hideStap = args.hideStap
+	noOvito = args.noOvito
 	win_render = args.win_render
 	frame_rate = args.frame_rate
 	frame_start = args.frame_start
 	frame_stop = args.frame_stop
 	coarse_frames = args.coarse_frames
-	saveOvito = args.saveOvito
 
 	### check input
 	if doAlignment and doUnification:
 		print("Error: Choose either unification (with no alignment) or aligment (which includes unification).\n")
 		sys.exit()
-	if axis_thetas == 0:
-		axis_thetas = np.zeros(3)
-	elif len(axis_thetas) != 3:
-		print("Error: Rotation of ideal positions must be 3 comma-separated values (one rotation for each axis).\n")
-		sys.exit()
+	if axis_thetas is None:
+		axis_thetas = [0,0,0]
 
 	### check for files required for RMSD alignment
 	if doAlignment and align_type == 'rmsd':
@@ -117,14 +109,24 @@ def main():
 		if position_src == 'oxdna':
 			r_ideal = utils.initPositionsOxDNA(cadFile, topFile, confFile, scaf_shift)[0]
 
-	### initialize pipeline
-	geoFile = simFolds[0] + "analysis/geometry_vis.in"
-	ars.checkFileExist(geoFile,"geometry")
-	pipeline = import_file(geoFile, atom_style="molecular")
-	pipeline.add_to_scene()
+	### initialize ovito
+	if not noOvito:
 
-	### prepare basic DNAfold scene
-	pipeline = utils.setOvitoBasics(pipeline)
+		### import ovito
+		from ovito import scene
+		from ovito.io import import_file
+		from ovito.modifiers import LoadTrajectoryModifier
+		from ovito.modifiers import ComputePropertyModifier
+		from ovito.modifiers import DeleteSelectedModifier
+
+		### initialize pipeline
+		geoFile = simFolds[0] + "analysis/geometry_vis.in"
+		ars.checkFileExist(geoFile,"geometry")
+
+		### set up pipeline
+		pipeline = import_file(geoFile, atom_style="molecular")
+		pipeline.add_to_scene()
+		pipeline = utils.setOvitoBasics(pipeline)
 
 	### add trajectories
 	visible = False
@@ -175,88 +177,51 @@ def main():
 			datFile = outDatFile
 
 		### add trajectory to pipeline
-		traj_pipeline = import_file(datFile, multiple_frames=True)
-		traj_mod = LoadTrajectoryModifier(enabled=visible)
-		traj_mod.source.load(datFile)
-		pipeline.modifiers.append(traj_mod)
+		if not noOvito:
+			traj_pipeline = import_file(datFile, multiple_frames=True)
+			traj_mod = LoadTrajectoryModifier(enabled=visible)
+			traj_mod.source.load(datFile)
+			pipeline.modifiers.append(traj_mod)
 
-	### set colors (scaffold color 1, staple color 2)
-	pipeline.modifiers.append(ComputePropertyModifier(output_property='Color', expressions=[f'(ParticleType==1)?{scaf_color[0]}/255:{stap_color[0]}/255', f'(ParticleType==1)?{scaf_color[1]}/255:{stap_color[1]}/255', f'(ParticleType==1)?{scaf_color[2]}/255:{stap_color[2]}/255']))
-	
-	### hide reserved staples
-	pipeline.modifiers.append(ComputePropertyModifier(output_property='Selection', expressions=['Position.X==0 && Position.Y==0 && Position.Z==0']))
-	
-	### add option to hide all staples
-	pipeline.modifiers.append(ComputePropertyModifier(enabled=hideStap, output_property='Selection', expressions=['ParticleType!=1']))
-	pipeline.modifiers.append(DeleteSelectedModifier())
+	### save pipeline
+	if not noOvito:
 
-	### render chosen viewport
-	if win_render is not None:
-		if win_render == 'front':
-			viewport = scene.viewports[0]
-		elif win_render == 'side_ortho':
-			viewport = scene.viewports[1]
-		elif win_render == 'side_perspec':
-			viewport = scene.viewports[2]
-		elif win_render == 'corner':
-			viewport = scene.viewports[3]
-		else:
-			print("Error: Unrecognized window selection.\n")
-			sys.exit()
+		### set colors (scaffold color 1, staple color 2)
+		pipeline.modifiers.append(ComputePropertyModifier(output_property='Color', expressions=[f'(ParticleType==1)?{scaf_color[0]}/255:{stap_color[0]}/255', f'(ParticleType==1)?{scaf_color[1]}/255:{stap_color[1]}/255', f'(ParticleType==1)?{scaf_color[2]}/255:{stap_color[2]}/255']))
+		
+		### hide reserved staples
+		pipeline.modifiers.append(ComputePropertyModifier(output_property='Selection', expressions=['Position.X==0 && Position.Y==0 && Position.Z==0']))
+		
+		### add option to hide all staples
+		pipeline.modifiers.append(ComputePropertyModifier(enabled=hideStap, output_property='Selection', expressions=['ParticleType!=1']))
+		pipeline.modifiers.append(DeleteSelectedModifier())
 
-		### save movie
-		movFile = "analysis/vis_folding_" + win_render + ".mp4"
-		if frame_stop is None: frame_stop = pipeline.num_frames-1
-		viewport.render_anim(size=(1600,1200), filename=movFile, fps=frame_rate, range=[frame_start,frame_stop], every_nth=coarse_frames)
+		### render chosen viewport
+		if win_render is not None:
+			if win_render == 'front':
+				viewport = scene.viewports[0]
+			elif win_render == 'side_ortho':
+				viewport = scene.viewports[1]
+			elif win_render == 'side_perspec':
+				viewport = scene.viewports[2]
+			elif win_render == 'corner':
+				viewport = scene.viewports[3]
+			else:
+				print("Error: Unrecognized window selection.\n")
+				sys.exit()
 
-	### get ovito file
-	ovitoFile = "analysis/vis_folding.ovito"
-	if nsim == 1: ovitoFile = simFolds[0] + ovitoFile
+			### save movie
+			movFile = "analysis/vis_folding_" + win_render + ".mp4"
+			if frame_stop is None: frame_stop = pipeline.num_frames-1
+			viewport.render_anim(size=(1000,1000), filename=movFile, fps=frame_rate, range=[frame_start,frame_stop], every_nth=coarse_frames)
 
-	### write ovito file
-	if saveOvito: scene.save(ovitoFile)
-	pipeline.remove_from_scene()
+		### get ovito file
+		ovitoFile = "analysis/vis_folding.ovito"
+		if nsim == 1: ovitoFile = simFolds[0] + ovitoFile
 
-	# plotChords(strands, complements)
-	# plt.show()
-
-
-################################################################################
-### Plotters
-
-def plotChords(strands, complements):
-	nbead = len(strands)
-
-	# Find scaffold beads
-	scaffold_indices = np.where(strands==1)[0]
-	n_scaf = len(scaffold_indices)
-
-	# Positions of scaffold around circle
-	theta = np.linspace(0, 2*np.pi, n_scaf, endpoint=False)
-	x = np.cos(theta)
-	y = np.sin(theta)
-
-	# Prepare plot
-	ars.magicPlot()
-	fig, ax = plt.subplots(figsize=(8,8))
-	ax.set_aspect("equal")
-	ax.axis("off")
-
-	# Draw scaffold beads
-	ax.scatter(x, y, c="black", s=20, zorder=3)
-
-	# Draw backbone connections (staples only)
-	for i in range(nbead - 1):
-		if strands[i] == strands[i+1] and strands[i] != 1:
-			scaf1 = complements[i]
-			scaf2 = complements[i+1]
-
-			if scaf1 in scaffold_indices and scaf2 in scaffold_indices:
-				ax.plot([x[scaffold_indices == scaf1][0],
-						 x[scaffold_indices == scaf2][0]],
-						[y[scaffold_indices == scaf1][0],
-						 y[scaffold_indices == scaf2][0]],
-						color="grey", alpha=0.6, linewidth=1.0)
+		### write ovito file
+		scene.save(ovitoFile)
+		pipeline.remove_from_scene()
 
 
 ################################################################################

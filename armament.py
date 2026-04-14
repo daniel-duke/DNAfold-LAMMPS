@@ -68,7 +68,7 @@ def readAtomDump(datFile, nstep_skip=0, coarse_time=1, bdis='all', coarse_points
 	elif ars.isinteger(bdis):
 		bdis = [[bdis]]
 	elif ars.isarray(bdis) and ars.isinteger(bdis[0]):
-		bdis = [bdis[::coare_points]]
+		bdis = [bdis[::coarse_points]]
 	elif ars.isarray(bdis) and ars.isarray(bdis[0]) and ars.isinteger(bdis[0][0]):
 		for i in range(len(bdis)):
 			bdis[i] = bdis[i][::coarse_points]
@@ -400,7 +400,7 @@ def writeGeo(geoFile, dbox3, r, molecules='auto', types='auto', bonds=None, angl
 	elif not ars.isinteger(natomType):
 		print("Flag: Not writing geometry file - natomType must be 'auto' or integer.")
 		return
-	if isinstance(nbondType, str) and nbondType == 'auto':\
+	if isinstance(nbondType, str) and nbondType == 'auto':
 		nbondType = int(max(bonds[:,0])) if nbond else 0
 	elif not ars.isinteger(nbondType):
 		print("Flag: Not writing geometry file - nbondType must be 'auto' or integer.")
@@ -583,45 +583,55 @@ def unpickle(pklFile, dims=None, hushExtraFlag=False):
 
 
 ### set pretty matplotlib defaults
-def magicPlot(pubReady=False):
+def magicPlot(pubReady=False, useTex=False, **kwargs):
+
+	### additional keyword args
+	font		= None	if 'font' not in kwargs else kwargs['font']
+	size		= (8,6)	if 'size' not in kwargs else kwargs['size']
+	autoBox		= False	if 'autoBox' not in kwargs else kwargs['autoBox']
+	shift_x		= 0		if 'shift_x' not in kwargs else kwargs['shift_x']
+	shift_y		= 0		if 'shift_y' not in kwargs else kwargs['shift_y']
+	
+	### determine font size
+	if not pubReady:
+		fontsize = 14
+	else:
+		fontsize = 18
+
+	### determine font
+	if font is None:
+		if not useTex:
+			font = 'Helvetica'
+		else:
+			font = 'Times'
 
 	### set default magic settings
 	params = {
-		'figure.figsize'	: '8,6',
-		'font.family'		: 'Times',
-		'text.usetex'		: True,
-		'errorbar.capsize'	: 3,
-		'lines.markersize'	: 6,
-		'legend.fontsize'	: 14,
-		'xtick.labelsize'	: 14,
-		'ytick.labelsize'	: 14,
-		'axes.labelsize'	: 14,
-		'axes.titlesize'	: 16,
-		'axes.axisbelow'	: True,
-		'grid.color'		: (0.5, 0.5, 0.5, 0.3)
+		'figure.figsize'		: size,
+		'font.family'			: font,
+		'text.usetex'			: useTex,
+		'lines.linewidth'		: 1.5,
+		'lines.markersize'		: 6,
+		'lines.markeredgecolor'	: 'none',
+		'errorbar.capsize'		: 3,
+		'legend.fontsize'		: fontsize,
+		'xtick.labelsize'		: fontsize,
+		'ytick.labelsize'		: fontsize,
+		'axes.labelsize'		: fontsize,
+		'axes.titlesize'		: fontsize+2,
+		'axes.axisbelow'		: True,
+		'grid.color'			: (0.5, 0.5, 0.5, 0.3)
 	}
 	plt.rcParams.update(params)
 
-	### set default magic settings
-	paramsPub = {
-		'figure.figsize'	: '8,6',
-		'font.family'		: 'Helvetica',
-		'text.usetex'		: False,
-		'errorbar.capsize'	: 3,
-		'lines.markersize'	: 6,
-		'legend.fontsize'	: 18,
-		'xtick.labelsize'	: 18,
-		'ytick.labelsize'	: 18,
-		'axes.labelsize'	: 18,
-		'axes.titlesize'	: 20,
-		'axes.axisbelow'	: True,
-		'grid.color'		: (0.5, 0.5, 0.5, 0.3)
-	}
-
-	if not pubReady:
+	if not autoBox:
+		params = {
+			'figure.subplot.left'		: (0.125*8+shift_x)/size[0],
+			'figure.subplot.right'		: (0.9*8+shift_x)/size[0],
+			'figure.subplot.bottom'		: (0.1*6+shift_y)/size[1],
+			'figure.subplot.top'		: (0.9*6+shift_y)/size[1]
+		}
 		plt.rcParams.update(params)
-	else:
-		plt.rcParams.update(paramsPub)
 
 
 ### plot a nice histogram
@@ -640,7 +650,6 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 	edgecolor		= 'auto'	if 'edgecolor' not in kwargs else kwargs['edgecolor']
 	alpha			= 0.6		if 'alpha' not in kwargs else kwargs['alpha']
 	edgealpha		= 1			if 'edgealpha' not in kwargs else kwargs['edgealpha']
-	solidify		= False		if 'solidify' not in kwargs else kwargs['solidify']
 	label			= None		if 'label' not in kwargs else kwargs['label']
 	gauss_label		= 'auto'	if 'gauss_label' not in kwargs else kwargs['gauss_label']
 	gauss_color		= 'match'	if 'gauss_color' not in kwargs else kwargs['gauss_color']
@@ -713,7 +722,7 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 	if isinstance(Alim_bin, str) and Alim_bin == 'auto':
 		Alim_bin = [ min(A), max(A) ]
 		if Alim_bin[0] == Alim_bin[1]:
-			print("Flag: Skipping hitogram plot - all values are the same.")
+			print("Flag: Skipping histogram plot - all values are the same.")
 			return
 	elif not ars.isarray(Alim_bin) or len(Alim_bin) != 2:
 		print("Flag: Skipping histogram plot - variable limits must be either 'auto' or 2-element array.")
@@ -850,10 +859,6 @@ def plotHist(A, Alabel=None, title=None, figLabel='auto', nbin='auto', Alim_bin=
 
 	### initialize label flag
 	isDataLabeled = True if label is None else False
-
-	### plot solid bin background
-	if (plotBins or plotSteps) and solidify:
-		plt.bar(centers, heights/scale, width_bin, color='white')
 
 	### plot data as bins
 	if plotBins:
@@ -1296,14 +1301,18 @@ def checkOverlap(r0, r_other, sigma, dbox3):
 	return np.any(np.linalg.norm(ars.applyPBC(r_other-r0, dbox3),axis=1) < sigma)
 
 
-### calculate moving average of an array
-def movingAvg(A, stride=1):
+### smooth evenly-spaced time series with moving average
+def movAvgFilter(A, stride=1):
 	if stride < 1:
 		print("Flag: Skipping moving average, stride must be positive integer.")
-	avg = np.convolve(A, np.ones(stride)/stride, mode='valid')
-	pad_left = (stride - 1) // 2
-	pad_right = stride // 2
-	return np.pad(avg, (pad_left,pad_right), mode='edge')
+		return A
+	kernel = np.ones(stride)
+	full = np.convolve(A, kernel, mode='full')
+	counts = np.convolve(np.ones(len(A)), kernel, mode='full')
+	center = (stride - 1) // 2
+	full = full[center : center + len(A)]
+	counts = counts[center : center + len(A)]
+	return full / counts
 
 
 ### divide vector by magnitude
@@ -1365,6 +1374,13 @@ def getColor(color):
 		sys.exit()
 
 
+### get softened version of color
+def soften(color, alpha):
+	rgb = np.array(to_rgb(color))
+	rgb_soft = alpha * rgb + (1 - alpha)
+	return tuple(rgb_soft)
+
+
 ### sort points into molecules
 def sortPointsByMolecule(points, molecules):
 	nstep = points.shape[0]
@@ -1420,6 +1436,14 @@ def createEmptyFold(newFold):
 	if os.path.exists(newFold):
 		shutil.rmtree(newFold)
 	os.makedirs(newFold)
+
+
+### clip and normalize between two values
+def clipNorm(x, a, b):
+	if b <= a:
+		print("Error: Upper clip limit must be greater than lower clip limit.")
+		sys.exit()
+	return np.clip((x - a) / (b - a), 0, 1)
 
 
 ### test if variable is numeric (both float and integer count)

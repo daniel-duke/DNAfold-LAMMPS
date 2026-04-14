@@ -6,7 +6,7 @@ import json
 import sys
 
 ## Description
-# this script contains various functions useful for running and analysing
+# this script contains various functions useful for running and analyzing
   # DNAfold simulations.
 
 
@@ -236,6 +236,8 @@ def getDumpEveryHyb(hybFile):
 
 ### prepare basic DNAfold ovito scene
 def setOvitoBasics(pipeline):
+
+	### import ovito
 	from ovito import scene
 	from ovito.vis import Viewport
 
@@ -298,23 +300,15 @@ def calcFirstHybTimes(hyb_status, n_scaf):
 ### calcualte crystallinity of a chain
 def calcCrystallinity(points, dbox):
 	nstep = points.shape[0]
-	n_scaf = points.shape[1]
 	S = np.zeros(nstep)
 	for i in range(nstep):
-		dX = np.zeros((n_scaf-1,3))
-		for j in range(n_scaf-1):
-			dX[j] = ars.applyPBC( points[i,j+1] - points[i,j], dbox )
-		Q_val = np.zeros((n_scaf-1,3,3))
-		for j in range(n_scaf-1):
-			dX_mag = np.linalg.norm(dX[j])
-			if dX_mag != 0:
-				for m in range(3):
-					for n in range(3):
-						v1 = dX[j,m] / dX_mag
-						v2 = dX[j,n] / dX_mag
-						Q_val[j,m,n] = 3/2*v1*v2 - 1/2*(i==j)
-		Q = np.mean(Q_val, axis=0)
-		S[i] = np.max(np.linalg.eigvals(Q).real) - 1/2
+		dir_vecs = ars.applyPBC( points[i,1:] - points[i,:-1], dbox )
+		norms = np.linalg.norm(dir_vecs, axis=1, keepdims=True)
+		dir_vecs /= norms
+		outer = np.einsum('ki,kj->kij', dir_vecs, dir_vecs)
+		Q = 1.5 * outer.mean(axis=0) - 0.5 * np.eye(3)
+		eigenvalues = np.linalg.eigvalsh(Q)
+		S[i] = eigenvalues.max()
 	return S
 
 
@@ -365,15 +359,40 @@ def kabschAlgorithm(r_real, r_ideal, indices='all', getR=False):
 
 
 ### calculate mean structure of trajectory
-def calcMeanStructure(points):
-    nstep = points.shape[0]
-    nbead = points.shape[1]
-    reference = points[0]
-    points_aligned = np.zeros_like(points)
-    for i in range(nstep):
-        points_aligned[i] = kabschAlgorithm(points[i], reference)
-    mean_structure = np.mean(points_aligned, axis=0)
-    return mean_structure
+def calcMeanStructure(points, indices='all', max_iter=100, tol=1e-6):
+
+	### interpret input
+	if isinstance(indices, str) and indices == 'all':
+		indices = np.arange(len(points[0]))
+	elif ars.isinteger(indices):
+		indices = np.arange(indices)
+	elif not ars.isarray(indices) or not ars.isinteger(indices[0]):
+		print("Error: indices must be 'auto', integer, or int array.\n")
+		sys.exit()
+
+	### initialize reference positions
+	r_ref = points[0].copy()
+
+	### iteratively find 
+	for _ in range(max_iter):
+		points_aligned = np.zeros_like(points)
+		
+		### loop over frames
+		for i, r_frame in enumerate(points):
+			R = kabschAlgorithm(r_frame, r_ref, indices=indices, getR=True)[1]
+			com_frame = np.mean(r_frame[indices], axis=0)
+			com_ref = np.mean(r_ref[indices], axis=0)
+			points_aligned[i] = (r_frame - com_frame) @ R + com_ref
+		
+		### check for convergence
+		r_mean = np.mean(points_aligned, axis=0)
+		rmsd = np.sqrt(np.mean(np.sum((r_mean[indices] - r_ref[indices]) ** 2, axis=1)))
+		if rmsd < tol:
+			break
+		r_ref = r_mean
+	
+	### result
+	return r_mean
 
 
 ### calculate RMSD between a trajectory of points and an ideal configuration
@@ -492,10 +511,13 @@ def initPositionsOxDNA(cadFile, topFile, confFile, scaf_shift=0):
 	r -= np.mean(r[:n_scaf], axis=0)
 
 	### align with principal components of scaffold
-	r = ars.alignPCs(r, n_scaf, [2,1,0])
+	r = ars.alignPCs(r, n_scaf, [1,2,0])
 
-	### flip such that 5p scaffold end is in back (min x) upper (min y) left (min z) corner
-	r *= np.sign(r[0])*[-1,-1,-1]
+	### flip such that 5p scaffold end is top (min y) left (min x) corner
+	if r[0,0] > 0:
+		r *= [-1,-1,1]
+	if r[0,1] > 0:
+		r *= [1,-1,-1]
 
 	### results
 	return r, strands
@@ -524,7 +546,7 @@ def buildDNAfoldModel(cadFile):
 	n_ori = n_scaf + n_stap
 	print("Using " + str(n_scaf) + " scaffold beads and " + str(n_stap) + " staple beads.")
 
-	### initialze interaction and geometry arrays
+	### initialize interaction and geometry arrays
 	strands = [0 for i in range(n_ori)]
 	backbone_neighbors = [[-1,-1] for i in range(n_ori)]
 	complements = [-1 for i in range(n_ori)]
@@ -556,7 +578,7 @@ def buildDNAfoldModel(cadFile):
 		print(f"Error: Scaffold 5' end not located at multiple-of-8 position (vstrand {vstrand}).\n")
 		sys.exit()
 
-	### track along scaffold until 3' end eached
+	### track along scaffold until 3' end reached
 	while scaffold[ni_scaffoldArr][4] != -1:
 		ni_scaffoldArr = find(scaffold[ni_scaffoldArr][4], scaffold[ni_scaffoldArr][5], scaffold)
 
@@ -578,7 +600,7 @@ def buildDNAfoldModel(cadFile):
 
 		### error message
 		elif vstrand != vstrand_prev:
-			print(f"Error: Scaffold crossover not located at nultiple-of-8 position (vstrand {vstrand}).\n")
+			print(f"Error: Scaffold crossover not located at multiple-of-8 position (vstrand {vstrand}).\n")
 			sys.exit()
 		vstrand_prev = vstrand
 
@@ -625,7 +647,7 @@ def buildDNAfoldModel(cadFile):
 			print(f"Error: Staple 5' end not located at multiple-of-8 position (vstrand {vstrand}).\n")
 			sys.exit()
 
-		### track along staple until 3' end eached
+		### track along staple until 3' end reached
 		while staples[ni_staplesArr][4] != -1:
 			ni_staplesArr = find(staples[ni_staplesArr][4], staples[ni_staplesArr][5], staples)
 
@@ -653,7 +675,7 @@ def buildDNAfoldModel(cadFile):
 
 				### error message
 				elif vstrand != vstrand_prev:
-					print(f"Error: Staple crossover not located at nultiple-of-8 position (vstrand {vstrand}).\n")
+					print(f"Error: Staple crossover not located at multiple-of-8 position (vstrand {vstrand}).\n")
 					sys.exit()
 				vstrand_prev = vstrand
 

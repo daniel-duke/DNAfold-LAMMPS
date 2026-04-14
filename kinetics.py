@@ -21,13 +21,13 @@ def main():
 
 	### get arguments
 	parser = argparse.ArgumentParser()
-	parser.add_argument('--copiesFile',		type=str,	default=None,	help='name of copies file (first column - simulation folder names)')
-	parser.add_argument('--simFold',		type=str,	default=None,	help='name of simulation folder, used if no copies file, defaults to current folder')
-	parser.add_argument('--nstep_skip',		type=float,	default=0,		help='number of recorded initial steps to skip')
-	parser.add_argument('--coarse_time',	type=int,	default=1,		help='coarse factor for time steps')
-	parser.add_argument('--nstep_max',		type=float,	default=0,		help='max number of recorded steps to use, excluding initial frame (0 for all)')
-	parser.add_argument('--misFile',		type=str,	default=None,	help='name of misbinding file, which contains cutoffs and energies')
-	parser.add_argument('--saveFig',		type=int,	default=False,	help='whether to save pdf of figures')
+	parser.add_argument('--copiesFile',		type=str, default=None,		help='name of copies file (first column - simulation folder names)')
+	parser.add_argument('--simFold',		type=str, default=None,		help='name of simulation folder, used if no copies file, defaults to current folder')
+	parser.add_argument('--nstep-skip',		type=float, default=0,		help='number of recorded initial steps to skip')
+	parser.add_argument('--coarse-time',	type=int, default=1,		help='coarse factor for time steps')
+	parser.add_argument('--nstep-max',		type=float, default=0,		help='max number of recorded steps to use, excluding initial frame (0 for all)')
+	parser.add_argument('--misFile',		type=str, default=None,		help='name of misbinding file, which contains cutoffs and energies')
+	parser.add_argument('--saveFig',		action='store_true',		help='whether to save pdf of figures')
 
 	### set arguments
 	args = parser.parse_args()
@@ -84,6 +84,9 @@ def main():
 	### create figures folder
 	if saveFig: ars.createSafeFold("analysis/figures")
 
+	### what a beautiful day
+	ars.magicPlot()
+
 	### plot native complement kinetics
 	if doKinetics:
 		plotKinetics(hyb_status_allSim, strands, n_scaf, used_every)
@@ -131,14 +134,12 @@ def plotKinetics(hyb_status_allSim, strands, n_scaf, used_every, includeMis=Fals
 	time = utils.getTime(nstep, used_every)
 
 	### plot
-	ars.magicPlot()
 	plt.figure(figLabel)
 	plt.plot(time, np.log(conc_avg), label='Mean')
 	if nsim > 1: plt.fill_between(time, np.log(error_min), np.log(error_max), alpha=0.3, label='SEM')
 	plt.xlabel("Time [s]")
 	plt.ylabel("$\\ln(C/C_0)$")
 	plt.ylim(np.log(conc_min)*1.05, -np.log(conc_min)*0.05)
-	plt.title("Free Staple Kinetics")
 	plt.legend()
 
 
@@ -157,15 +158,13 @@ def plotNhyb(hyb_status_allSim, n_scaf, used_every, includeMis=False):
 	time = utils.getTime(nstep, used_every)
 
 	### plot
-	ars.magicPlot()
 	plt.figure(figLabel)
 	plt.plot(time, n_hyb_avg, label='Mean')
 	if nsim > 1: plt.fill_between(time, error_min, error_max, alpha=0.3, label='SEM')
-	plt.axhline(y=n_scaf, color='k', linestyle='--', label='N\\textsubscript{scaffold}')
+	plt.axhline(y=n_scaf, color='k', linestyle='--', label='$N_{\\mathrm{scaffold}}$')
 	plt.xlabel("Time [s]")
-	plt.ylabel("N\\textsubscript{hyb}")
+	plt.ylabel("$N_{\\mathrm{hyb}}$")
 	plt.ylim(-n_scaf*0.05, n_scaf*1.05)
-	plt.title("Number of Scaffold Hybridizations")
 	plt.legend()
 
 
@@ -185,13 +184,12 @@ def plotNmis(hyb_status_allSim, n_scaf, used_every, misFile):
 	time = utils.getTime(nstep, used_every)
 
 	### plot
-	ars.magicPlot()
 	plt.figure("N Mis")
 	for m in range(nmisBond):
 		plt.plot(time, n_mis_avg[m], label=f'$U = {Us_mis[m]:0.2f}$')
 		if nsim > 1: plt.fill_between(time, error_min[m], error_max[m], alpha=0.3)
 	plt.xlabel("Time [s]")
-	plt.ylabel("N\\textsubscript{mis}")
+	plt.ylabel("$N_{\\mathrm{mis}}$")
 	plt.title("Number of Scaffold Misbonds")
 	plt.legend()
 

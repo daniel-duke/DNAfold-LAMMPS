@@ -1,10 +1,5 @@
 import armament as ars
 import utils
-from ovito import scene
-from ovito.io import import_file
-from ovito.vis import Viewport, SimulationCellVis
-from ovito.modifiers import ComputePropertyModifier
-from ovito.modifiers import DeleteSelectedModifier
 import argparse
 import numpy as np
 import sys
@@ -22,14 +17,15 @@ def main():
 
 	### get arguments
 	parser = argparse.ArgumentParser()
-	parser.add_argument('--cadFile',		type=str,	required=True,	help='name of caDNAno file')
-	parser.add_argument('--topFile',		type=str, 	default=None,	help='if using oxdna positions, name of topology file')
-	parser.add_argument('--confFile',		type=str, 	default=None,	help='if using oxdna positions, name of conformation file')
-	parser.add_argument('--rstapFile',		type=str, 	default=None,	help='if reserving staples, name of reserved staples file')
-	parser.add_argument('--circularScaf',	type=int,	default=True,	help='whether to add backbone bond between scaffold ends')
-	parser.add_argument('--scaf_shift',		type=int,	default=0,		help='if linear scaffold, bead shift for cut location (3\' end chasing 5\' end)')
-	parser.add_argument('--hideStap',		type=int,	default=False,	help='whether to hide all staples from view, only showing scaffold')
-	parser.add_argument('--win_render',		type=str,	default=None,	help='what window to render (none, front, side_ortho, side_perspec, corner)')
+	parser.add_argument('--cadFile',		type=str, required=True,	help='name of caDNAno file')
+	parser.add_argument('--topFile',		type=str, default=None,		help='if using oxdna positions, name of topology file')
+	parser.add_argument('--confFile',		type=str, default=None,		help='if using oxdna positions, name of conformation file')
+	parser.add_argument('--rstapFile',		type=str, default=None,		help='if reserving staples, name of reserved staples file')
+	parser.add_argument('--linearScaf',		action='store_true',		help='whether to add backbone bond between scaffold ends')
+	parser.add_argument('--scaf-shift',		type=int, default=0,		help='if linear scaffold, bead shift for cut location (3\' end chasing 5\' end)')
+	parser.add_argument('--noOvito',		action='store_true',		help='whether to write ovito session state file')
+	parser.add_argument('--hideStap',		action='store_true',		help='whether to hide all staples from view, only showing scaffold')
+	parser.add_argument('--win-render',		type=str, default=None,		help='what window to render (none, front, side_ortho, side_perspec, corner)')
 	
 	### set arguments
 	args = parser.parse_args()
@@ -37,8 +33,9 @@ def main():
 	topFile = args.topFile
 	confFile = args.confFile
 	rstapFile = args.rstapFile
-	circularScaf = args.circularScaf
+	linearScaf = args.linearScaf
 	scaf_shift = args.scaf_shift
+	noOvito = args.noOvito
 	hideStap = args.hideStap
 	win_render = args.win_render
 
@@ -71,7 +68,7 @@ def main():
 		r, strands = utils.initPositionsOxDNA(cadFile, topFile, confFile, scaf_shift)
 
 	### prepare the data for nice redering
-	types, bonds, dbox3 = prepGeoData(r, strands, reserved_strands, circularScaf)
+	types, bonds, dbox3 = prepGeoData(r, strands, reserved_strands, linearScaf)
 
 	### write geometry
 	ars.createSafeFold(outFold + "analysis")
@@ -79,9 +76,10 @@ def main():
 	ars.writeGeo(outGeoFile, dbox3, r, strands, types, bonds)
 
 	### write ovito file
-	ovitoFile = outFold + "analysis/vis_ideal.ovito"
-	figFile = outFold + "analysis/vis_ideal_" + win_render + ".png"
-	writeOvito(ovitoFile, outGeoFile, figFile, hideStap, win_render)
+	if not noOvito:
+		ovitoFile = outFold + "analysis/vis_ideal.ovito"
+		figFile = outFold + "analysis/vis_ideal_" + win_render + ".png" if win_render is not None else None
+		writeOvito(ovitoFile, outGeoFile, figFile, hideStap, win_render)
 
 
 ################################################################################
@@ -89,6 +87,12 @@ def main():
 
 ### write session state vito file that visualizes the geometry
 def writeOvito(ovitoFile, outGeoFile, figFile, hideStap, win_render):
+
+	### import ovito
+	from ovito import scene
+	from ovito.io import import_file
+	from ovito.modifiers import ComputePropertyModifier
+	from ovito.modifiers import DeleteSelectedModifier
 
 	### set colors
 	scaf_color = ars.getColor("orchid")
@@ -153,7 +157,7 @@ def readRstap(rstapFile):
 ### Utility Functions
 
 ### get geometry data ready for visualization
-def prepGeoData(r, strands, reserved_strands, circularScaf):
+def prepGeoData(r, strands, reserved_strands, linearScaf):
 	n_ori = len(strands)
 	n_scaf = sum(strands==1)
 	n_padBox = 2
@@ -173,7 +177,7 @@ def prepGeoData(r, strands, reserved_strands, circularScaf):
 			bonds = np.append(bonds, [[strands[bi],bi+1,bi+2]], axis=0)
 
 	### add scaffold ends bond
-	if circularScaf:
+	if not linearScaf:
 		bonds = np.append(bonds, [[1,1,n_scaf]], axis=0)
 
 	### box diameter

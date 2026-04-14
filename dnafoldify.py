@@ -16,9 +16,8 @@ import copy
   # must also shift the other end.
 # if either side of a crossover has no complement or the crossover is misaligned,
   # the crossover is off-lattice, and thus the ends shift independently.
-# scafLoops and stapLoops are relics of old code, and this if they contain
-  # any values, they are removed and a warning is printed.
-
+# scafLoops and stapLoops are relics of old caDNAno versions, and this if they
+  # are found containing any values, they are removed and a warning is printed.
 
 ################################################################################
 ### Parameters
@@ -846,7 +845,7 @@ def fixFull(nts, ntCs, colors, colorCs, shift_count, ni_init, dir_3p, p, j, loop
 
 		### write caDNAno before shift, then shift
 		if shift_count+1 == p.nshift:
-			if dir_3p == 1 - 2*(nts[ni_init][0]//2):
+			if dir_3p == getDir3pScaf(nts[ni_init][0]):
 				writeCaDNAno(j, nts, ntCs, colors, colorCs, loops, p, suffix="_pre")
 				if p.debug: print()
 			else:
@@ -855,7 +854,7 @@ def fixFull(nts, ntCs, colors, colorCs, shift_count, ni_init, dir_3p, p, j, loop
 
 		### write caDNAno after shift, then exit
 		if shift_count == p.nshift:
-			if dir_3p == 1 - 2*(nts[ni_init][0]//2):
+			if dir_3p == getDir3pScaf(nts[ni_init][0]):
 				writeCaDNAno(j, nts, ntCs, colors, colorCs, loops, p, suffix="_post"); print()
 			else:
 				writeCaDNAno(j, ntCs, nts, colorCs, colors, loops, p, suffix="_post"); print()

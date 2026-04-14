@@ -24,20 +24,20 @@ def main():
 
 	### get arguments
 	parser = argparse.ArgumentParser()
-	parser.add_argument('--copiesFile',		type=str,	default=None,	help='name of copies file (first column - simulation folder names)')
-	parser.add_argument('--simFold',		type=str,	default=None,	help='name of simulation folder, used if no copies file, defaults to current folder')
-	parser.add_argument('--clusterFile',	type=str,	default=None,	help='name of cluster file, only used for crystallinity')	
-	parser.add_argument('--nstep_skip',		type=float,	default=0,		help='if not loading results, number of recorded initial steps to skip')
-	parser.add_argument('--coarse_time',	type=int,	default=1,		help='if not loading results, coarse factor for time steps')
-	parser.add_argument('--doRMSD',			type=int,	default=False,	help='whether to calculate RMSD')		
-	parser.add_argument('--cadFile',		type=str,	default=None,	help='if calculating RMSD, name of caDNAno file')	
-	parser.add_argument('--topFile',		type=str, 	default=None,	help='if calculating RMSD and using oxdna positions, name of topology file')
-	parser.add_argument('--confFile',		type=str, 	default=None,	help='if calculating RMSD and using oxdna positions, name of conformation file')
-	parser.add_argument('--doACN',			type=int,	default=False,	help='whether to calculate ACN')		
-	parser.add_argument('--loadResults',	type=int,	default=False,	help='whether to load the results from a pickle file')
-	parser.add_argument('--nstep_max',		type=float,	default=0,		help='max number of extracted steps to use, excluding initial frame (0 for all)')
-	parser.add_argument('--mov_avg_stride',	type=int,	default=1,		help='stride length for moving average')
-	parser.add_argument('--saveFig',		type=int,	default=False,	help='whether to save pdf of figures')
+	parser.add_argument('--copiesFile',		type=str, default=None,		help='name of copies file (first column - simulation folder names)')
+	parser.add_argument('--simFold',		type=str, default=None,		help='name of simulation folder, used if no copies file, defaults to current folder')
+	parser.add_argument('--clusterFile',	type=str, default=None,		help='name of cluster file, only used for crystallinity')	
+	parser.add_argument('--nstep-skip',		type=float, default=0,		help='if not loading results, number of recorded initial steps to skip')
+	parser.add_argument('--coarse-time',	type=int, default=1,		help='if not loading results, coarse factor for time steps')
+	parser.add_argument('--doRMSD',			action='store_true',		help='whether to calculate RMSD')		
+	parser.add_argument('--cadFile',		type=str, default=None,		help='if calculating RMSD, name of caDNAno file')	
+	parser.add_argument('--topFile',		type=str, default=None,		help='if calculating RMSD and using oxdna positions, name of topology file')
+	parser.add_argument('--confFile',		type=str, default=None,		help='if calculating RMSD and using oxdna positions, name of conformation file')
+	parser.add_argument('--doACN',			action='store_true',		help='whether to calculate ACN')		
+	parser.add_argument('--loadResults',	action='store_true',		help='whether to load the results from a pickle file')
+	parser.add_argument('--nstep-max',		type=float, default=0,		help='max number of extracted steps to use, excluding initial frame (0 for all)')
+	parser.add_argument('--mov-avg-win',	type=int, default=1,		help='window size (in steps) for moving average')
+	parser.add_argument('--saveFig',		action='store_true',		help='whether to save pdf of figures')
 
 	### set arguments
 	args = parser.parse_args()
@@ -53,7 +53,7 @@ def main():
 	doACN = args.doACN
 	loadResults = args.loadResults
 	nstep_max = int(args.nstep_max)
-	mov_avg_stride = args.mov_avg_stride
+	mov_avg_win = args.mov_avg_win
 	saveFig = args.saveFig
 
 	### check arguments
@@ -66,8 +66,8 @@ def main():
 	if doACN and clusterFile is not None:
 		print("Flag: skipping ACN calculation, clusters not supported yet.")
 		doACN = False
-	if mov_avg_stride == parser.get_default('mov_avg_stride'):
-		print("Flag: Using the default moving average stide (1), which may not be ideal.")
+	if mov_avg_win == parser.get_default('mov_avg_win'):
+		print("Flag: Using the default moving average window (1), data might look bumpy.")
 
 	### check for files required for RMSD
 	if doRMSD:
@@ -157,6 +157,7 @@ def main():
 		[S_allSim, RMSD_allSim, ACN_allSim, used_every] = cucumber
 
 		### trim steps
+		nsim = S_allSim.shape[0]
 		nstep_pkl = S_allSim.shape[1]
 		nstep_use = nstep_pkl if nstep_max == 0 else min([nstep_pkl,nstep_max+1])
 		S_allSim = S_allSim[:,:nstep_use]
@@ -168,8 +169,8 @@ def main():
 
 	### apply moving average
 	for i in range(len(S_allSim)):
-		S_allSim[i] = ars.movingAvg(S_allSim[i], mov_avg_stride)
-		RMSD_allSim[i] = ars.movingAvg(RMSD_allSim[i], mov_avg_stride)
+		S_allSim[i] = ars.movAvgFilter(S_allSim[i], mov_avg_win)
+		RMSD_allSim[i] = ars.movAvgFilter(RMSD_allSim[i], mov_avg_win)
 
 	### report best simulations
 	if copiesFile is not None:
@@ -188,6 +189,9 @@ def main():
 
 	### create figures folder
 	if saveFig: ars.createSafeFold("analysis/figures")
+
+	### booyeah
+	ars.magicPlot()
 
 	### RMSD
 	if doRMSD:
@@ -218,91 +222,81 @@ def plotCrystallinity(S_allSim, used_every):
 	nsim = S_allSim.shape[0]
 	nstep = S_allSim.shape[1]
 	plotMedian = True
-	plotSEM = True
-
-	### calculations
-	S_avg = np.median(S_allSim, axis=0)
-	S_sem = np.zeros(nstep)
-	for i in range(nstep):
-		S_sem[i] = ars.calcSEM(S_allSim[:,i])
-	time = utils.getTime(nstep, used_every)
-
-	### plot prep
-	cmap = cm.viridis
-	norm = mcolors.Normalize(vmin=1, vmax=nsim)
-	ranks = [ sorted(S_allSim[:,-1]).index(x) + 1 for x in S_allSim[:,-1] ]
-
-	### configure plot
-	ars.magicPlot()
-	plt.figure("Crystallinity")
-	plt.ylim(0,0.8)
-	plt.xlabel("Time [$s$]")
-	plt.ylabel("Crystallinity")
-
-	### plot the data
-	if nsim == 1:
-		plt.plot(time, S_avg, color='k')
-	else:
-		for i in range(nsim):
-			color = cmap(norm(ranks[i]))
-			plt.plot(time, S_allSim[i], color=color, linewidth=2, alpha=0.6)
-		if plotMedian:
-			plt.plot(time, S_avg, color='k', linewidth=4)
-		for i in range(nsim):
-			color = cmap(norm(ranks[i]))
-			plt.plot(time[-1], S_allSim[i,-1], 'o', color=color)
-		if plotMedian:
-			plt.plot(time[-1], S_avg[-1], 'o', color='k')
-		if plotSEM:
-			plt.fill_between(time, S_avg-S_sem, S_avg+S_sem, color='k', alpha=0.3, edgecolor='none')
-
-
-### plot simulation and average crystallinity
-def plotRMSD(RMSD_allSim, used_every):
-	nsim = RMSD_allSim.shape[0]
-	nstep = RMSD_allSim.shape[1]
-	plotMedian = False
 	plotSEM = False
 
 	### calculations
-	RMSD_avg = np.mean(RMSD_allSim, axis=0)
-	RMSD_sem = np.zeros(nstep)
-	for i in range(nstep):
-		RMSD_sem[i] = ars.calcSEM(RMSD_allSim[:,i])
 	time = utils.getTime(nstep, used_every)
+	avg = np.median(S_allSim, axis=0)
+	sem = np.apply_along_axis(ars.calcSEM, 0, S_allSim)
+	S_allSim = S_allSim[S_allSim[:,-1].argsort()]
 
-	### plot prep
-	cmap = cm.viridis
-	norm = mcolors.Normalize(vmin=1, vmax=nsim)
-	ranks = [ sorted(RMSD_allSim[:,-1]).index(x) + 1 for x in RMSD_allSim[:,-1] ]
+	### configure colormap
+	if nsim > 1:
+		cmap = cm.coolwarm_r
+		colors = cmap(ars.clipNorm(np.arange(nsim),0,nsim-1))
+		colors = [ ars.soften(c,0.8) for c in colors ]
 
 	### configure plot
-	ars.magicPlot()
-	plt.figure("RMSD")
+	plt.figure("Crystallinity")
 	plt.xlabel("Time [$s$]")
-	plt.ylabel("$RMSD$")
+	plt.ylabel("Crystallinity")
+	plt.grid(axis='y', linestyle='--')
+	plt.ylim(0,0.8)
 
 	### plot the data
 	if nsim == 1:
-		plt.plot(time, RMSD_avg, color='k')
+		plt.plot(time, avg, color='k')
 	else:
 		for i in range(nsim):
-			color = cmap(norm(ranks[i]))
-			plt.plot(time,RMSD_allSim[i], color=color, linewidth=2, alpha=0.6)
-		if plotMedian:
-			plt.plot(time, RMSD_avg, color='k', linewidth=4)
-		for i in range(nsim):
-			color = cmap(norm(ranks[i]))
-			plt.plot(time[-1], RMSD_allSim[i,-1], 'o', color=color)
-		if plotMedian:
-			plt.plot(time[-1],RMSD_avg[-1], 'o', color='k')
+			plt.plot(time, S_allSim[i], color=colors[i], linewidth=2)
+			plt.plot(time[-1], S_allSim[i,-1], 'o', color=colors[i])
 		if plotSEM:
-			plt.fill_between(time, RMSD_avg-RMSD_sem, RMSD_avg+RMSD_sem, color='k', alpha=0.3, edgecolor='none')
+			plt.fill_between(time, avg-sem, avg+sem, color='0.85', edgecolor='none', zorder=2)
+		if plotMedian:
+			plt.plot(time, avg, color='k', linewidth=4)
+			plt.plot(time[-1], avg[-1], 'o', color='k')
+
+
+### plot root-mean-square-displacement
+def plotRMSD(RMSD_allSim, used_every):
+	nsim = RMSD_allSim.shape[0]
+	nstep = RMSD_allSim.shape[1]
+	plotMedian = True
+	plotSEM = False
+
+	### calculations
+	time = utils.getTime(nstep, used_every)
+	avg = np.median(RMSD_allSim, axis=0)
+	sem = np.apply_along_axis(ars.calcSEM, 0, RMSD_allSim)
+	RMSD_allSim = RMSD_allSim[RMSD_allSim[:,-1].argsort()[::-1]]
+
+	### configure colormap
+	if nsim > 1:
+		cmap = cm.coolwarm_r
+		colors = cmap(ars.clipNorm(np.arange(nsim),0,nsim-1))
+		colors = [ ars.soften(c,0.8) for c in colors ]
+
+	### configure plot
+	plt.figure("RMSD")
+	plt.xlabel("Time [$s$]")
+	plt.ylabel("RMSD")
+
+	### plot the data
+	if nsim == 1:
+		plt.plot(time, avg, color='k')
+	else:
+		for i in range(nsim):
+			plt.plot(time, RMSD_allSim[i], color=colors[i], linewidth=2)
+			plt.plot(time[-1], RMSD_allSim[i,-1], 'o', color=colors[i])
+		if plotSEM:
+			plt.fill_between(time, avg-sem, avg+sem, color='0.85', edgecolor='none', zorder=2)
+		if plotMedian:
+			plt.plot(time, avg, color='k', linewidth=4)
+			plt.plot(time[-1], avg[-1], 'o', color='k')
 
 
 ### plot average crossing number against crystallinity
 def plotACNvS(ACN_allSim, S_allSim):
-	ars.magicPlot()
 	plt.figure("ACN vs S")
 	plt.scatter(S_allSim[:,-1], ACN_allSim, color='k')
 	plt.xlabel("Final Crystallinity")
@@ -311,7 +305,6 @@ def plotACNvS(ACN_allSim, S_allSim):
 
 ### plot RMSD against crystallinity
 def plotRMSDvS(RMSD_allSim, S_allSim):
-	ars.magicPlot()
 	plt.figure("RMSD vs S")
 	plt.scatter(S_allSim[:,-1], RMSD_allSim[:,-1], color='k')
 	plt.xlabel("Final Crystallinity")

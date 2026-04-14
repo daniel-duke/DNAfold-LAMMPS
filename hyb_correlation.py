@@ -8,12 +8,6 @@ from sklearn.neural_network import MLPRegressor
 from sklearn.decomposition import PCA
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import mean_squared_error, r2_score
-from ovito import scene
-from ovito.io import import_file
-from ovito.vis import Viewport
-from ovito.modifiers import ComputePropertyModifier
-from ovito.modifiers import ColorCodingModifier
-from ovito.modifiers import DeleteSelectedModifier
 import matplotlib.pyplot as plt
 import matplotlib.cm as cm
 import matplotlib.colors as mcolors
@@ -48,19 +42,20 @@ def main():
 
 	### get arguments
 	parser = argparse.ArgumentParser()
-	parser.add_argument('--copiesFile',		type=str,	default=None,		help='name of copies file (first column - simulation folder names)')	
-	parser.add_argument('--cadFile',		type=str,	required=True,		help='name of caDNAno file, for initializing positions')
-	parser.add_argument('--topFile',		type=str, 	default=None,		help='if using oxdna positions, name of topology file')
-	parser.add_argument('--confFile',		type=str, 	default=None,		help='if using oxdna positions, name of conformation file')
-	parser.add_argument('--nstep_skip',		type=float,	default=0,			help='if not loading results, number of recorded initial steps to skip')
-	parser.add_argument('--coarse_time',	type=int,	default=1,			help='if not loading results, coarse factor for time steps')
-	parser.add_argument('--loadResults',	type=int,	default=False,		help='whether to load the results from a pickle file')
-	parser.add_argument('--nstep_max',		type=float,	default=0,			help='max number of extracted steps to use, excluding initial frame (0 for all)')
-	parser.add_argument('--mov_avg_stride',	type=int,	default=1,			help='number of final extracted steps to average for product quality')
-	parser.add_argument('--corr_var',		type=str,	default='final_S',	help='what to correlate with the strands (final_S, final_n_hyb)')
-	parser.add_argument('--corr_type',		type=str,	default='hyb_last',	help='how to average correlation across strand (hyb_avg, hyb_first, hyb_last, corr_avg, corr_max')
-	parser.add_argument('--values_report',	type=str,	default=None,		help='what staple results to report (none, staple, corr, all)')
-	parser.add_argument('--doML',			type=int,	default=False,		help='whether to attempt using machine learning to uncover correlations')
+	parser.add_argument('--copiesFile',		type=str, default=None,			help='name of copies file (first column - simulation folder names)')	
+	parser.add_argument('--cadFile',		type=str, required=True,		help='name of caDNAno file, for initializing positions')
+	parser.add_argument('--topFile',		type=str, default=None,			help='if using oxdna positions, name of topology file')
+	parser.add_argument('--confFile',		type=str, default=None,			help='if using oxdna positions, name of conformation file')
+	parser.add_argument('--nstep-skip',		type=float, default=0,			help='if not loading results, number of recorded initial steps to skip')
+	parser.add_argument('--coarse-time',	type=int, default=1,			help='if not loading results, coarse factor for time steps')
+	parser.add_argument('--loadResults',	action='store_true',			help='whether to load the results from a pickle file')
+	parser.add_argument('--nstep-max',		type=float, default=0,			help='max number of extracted steps to use, excluding initial frame (0 for all)')
+	parser.add_argument('--tail',			type=int, default=1,			help='number of final extracted steps to average for product quality')
+	parser.add_argument('--corr-var',		type=str, default='final_S',	help='what to correlate with the strands (final_S, final_n_hyb)')
+	parser.add_argument('--corr-type',		type=str, default='hyb_last',	help='how to average correlation across strand (hyb_avg, hyb_first, hyb_last, corr_avg, corr_max')
+	parser.add_argument('--values-report',	type=str, default=None,			help='what staple results to report (none, staple, corr, all)')
+	parser.add_argument('--doML',			action='store_true',			help='whether to attempt using machine learning to uncover correlations')
+	parser.add_argument('--noOvito',		action='store_true',			help='whether to write ovito session state file')
 
 	### set arguments
 	args = parser.parse_args()
@@ -72,18 +67,19 @@ def main():
 	coarse_time = args.coarse_time
 	loadResults = args.loadResults
 	nstep_max = int(args.nstep_max)
-	mov_avg_stride = args.mov_avg_stride
+	tail = args.tail
 	corr_var = args.corr_var
 	corr_type = args.corr_type
 	values_report = args.values_report
 	doML = args.doML
+	noOvito = args.noOvito
 
 	### check arguments
 	if not loadResults and copiesFile is None:
 		print("Error: copies file required if not loading results.")
 		sys.exit()
-	if mov_avg_stride == parser.get_default('mov_avg_stride'):
-		print("Flag: Using the default moving average stide (1), which may not be ideal.")
+	if tail == parser.get_default('tail'):
+		print("Flag: Using default tail (last step only), which may not be ideal.")
 
 	### check on oxDNA files
 	if topFile is not None and confFile is not None:
@@ -148,7 +144,6 @@ def main():
 		### trim steps
 		nstep_pkl = S_allSim.shape[1]
 		nstep_use = nstep_pkl if nstep_max == 0 else min([nstep_pkl,nstep_max+1])
-		first_hyb_times_scaled_allSim = first_hyb_times_scaled_allSim[:,:nstep_use]
 		n_hyb_frac_allSim = n_hyb_frac_allSim[:,:nstep_use]
 		S_allSim = S_allSim[:,:nstep_use]
 
@@ -158,9 +153,9 @@ def main():
 
 	### select product quality variable for hybridization correlation
 	if corr_var == 'final_n_hyb':
-		product_quality = np.mean(n_hyb_frac_allSim[:,-mov_avg_stride:],axis=1)
+		product_quality = np.mean(n_hyb_frac_allSim[:,-tail:],axis=1)
 	elif corr_var == 'final_S':
-		product_quality =  np.mean(S_allSim[:,-mov_avg_stride:],axis=1)
+		product_quality =  np.mean(S_allSim[:,-tail:],axis=1)
 	else:
 		print("Error: Unknown correlation variable.\n")
 		sys.exit()
@@ -178,8 +173,12 @@ def main():
 	### write geometry and ovito files
 	outGeoFile = "analysis/geometry_hybCorr.in"
 	ars.writeGeo(outGeoFile, dbox3, r, types=strands, charges=charges, bonds=bonds_backbone)
-	ovitoFile = "analysis/vis_hybCorr.ovito"
-	writeOvito(ovitoFile, outGeoFile)
+	if not noOvito:
+		ovitoFile = "analysis/vis_hybCorr.ovito"
+		writeOvito(ovitoFile, outGeoFile)
+
+	### that little something something
+	ars.magicPlot()
 
 	### report correlations
 	if values_report is not None:
@@ -205,7 +204,6 @@ def main():
 
 	### machine learning
 	if doML:
-		ars.magicPlot()
 		linReg(ht_strand,product_quality)
 		lasso(ht_strand,product_quality)
 		linRegPCA(ht_strand,product_quality)
@@ -235,15 +233,20 @@ def plotCorrHist(first_hyb_times_scaled_allSim, product_quality, strands, comple
 	### plot
 	nbin = 10
 	Alim = [-1,1]
-	ars.magicPlot()
 	plt.figure("Corr Hist")
-	ars.plotHist(hybCorr_strand_rand, nbin=nbin*2, Alim_bin=Alim, useDensity=True, plotAsLine=True)
-	ars.plotHist(hybCorr_strand, nbin=nbin, Alim_bin=Alim, useDensity=True)
-	plt.legend(["Randomized","Original Data"])
+	ars.plotHist(hybCorr_strand, figLabel="Corr Hist", nbin=nbin, Alim_bin=Alim, alpha=0.4, useDensity=True, label="Original Data")
+	ars.plotHist(hybCorr_strand_rand, figLabel="Corr Hist", nbin=nbin, Alim_bin=Alim, alpha=0.4, useDensity=True, label="Randomized")
 
 
 ### write session state vito file that visualizes the geometry
 def writeOvito(ovitoFile, outGeoFile):
+
+	### import ovito
+	from ovito import scene
+	from ovito.io import import_file
+	from ovito.modifiers import ComputePropertyModifier
+	from ovito.modifiers import ColorCodingModifier
+	from ovito.modifiers import DeleteSelectedModifier
 
 	### initialize pipeline
 	pipeline = import_file(outGeoFile, atom_style="full")
@@ -502,7 +505,7 @@ def mlp(X, y):
 	r2 = r2_score(y_test, y_pred)
 
 	# Metrics
-	print(f"\nMPL Performance:")
+	print(f"\nMLP Performance:")
 	print(f"MSE: {mse:0.4f}")
 	print(f"R²: {r2:0.4f}")
 
@@ -527,7 +530,6 @@ def prepGeoData(r, strands, complements, hybCorr, hybCorr_strand):
 	### assign charge
 	charges = np.zeros(n_ori)
 	charges[:n_scaf] = hybCorr
-	print(hybCorr)
 	for bi in range(n_scaf,n_ori):
 		charges[bi] = hybCorr_strand[strands[bi]-1]
 
