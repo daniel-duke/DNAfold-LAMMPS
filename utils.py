@@ -45,7 +45,7 @@ def getSimFolds(copiesFile=None, simFold=None):
 
 
 ### get random seeds
-def getRseeds(copiesFile=None, rseed=None, rseed_seq=None):
+def getRseeds(copiesFile=None, rseed=None, rseed_seq=None, getRseedSeq=True):
 
 	### use copies file by default
 	if copiesFile is not None:
@@ -69,26 +69,29 @@ def getRseeds(copiesFile=None, rseed=None, rseed_seq=None):
 				rseed = 1
 
 			### set random seeds
-			rseeds = np.arange(rseed, rseed+nsim)
+			rseeds = list(range(rseed, rseed + nsim))
 
-		### use sequence random seeds from copies file if fully defined
-		if not rseeds_seq.count(None):
+		### sequence random seed
+		if getRseedSeq:
 
-			### warning if sequence random seed given
-			if rseed_seq is not None:
-				print("Flag: Copies file fully defines sequence random seeds, not using given sequence random seed.")
-	
-		### set sequence random seeds otherwise
-		else:
-			print("Flag: At least one sequence random seed missing in copies file, using given sequence random seed instead.")
-			
-			### warning if sequence random seed not given
-			if rseed_seq is None:
-				print("Flag: Sequence random seed not given, setting to 1.")
-				rseed_seq = 1
+			### use sequence random seeds from copies file if fully defined
+			if not rseeds_seq.count(None):
 
-			### set sequence random seeds
-			rseeds_seq = [rseed_seq]*nsim
+				### warning if sequence random seed given
+				if rseed_seq is not None:
+					print("Flag: Copies file fully defines sequence random seeds, not using given sequence random seed.")
+		
+			### set sequence random seeds otherwise
+			else:
+				print("Flag: At least one sequence random seed missing in copies file, using given sequence random seed instead.")
+				
+				### warning if sequence random seed not given
+				if rseed_seq is None:
+					print("Flag: Sequence random seed not given, setting to 1.")
+					rseed_seq = 1
+
+				### set sequence random seeds
+				rseeds_seq = [rseed_seq]*nsim
 
 	### use given seeds if no copies file
 	else:
@@ -98,17 +101,23 @@ def getRseeds(copiesFile=None, rseed=None, rseed_seq=None):
 			print("Flag: Random seed not given, setting to 1.")
 			rseed = 1
 
-		### set sequence random seed if not given
-		if rseed_seq is None:
-			print("Flag: Sequence random seed not given, setting to 1.")
-			rseed_seq = 1
-
-		### set random seeds
+		### listify
 		rseeds = [ rseed ]
-		rseeds_seq = [ rseed_seq ]
+
+		### set sequence random seed if not given
+		if getRseedSeq:
+			if rseed_seq is None:
+				print("Flag: Sequence random seed not given, setting to 1.")
+				rseed_seq = 1
+
+			### listify
+			rseeds_seq = [ rseed_seq ]
 
 	### result
-	return rseeds, rseeds_seq
+	output = [ rseeds ]
+	if getRseedSeq: output.append(rseeds_seq)
+	if len(output) == 1: output = output[0]
+	return output
 
 
 ### read file containing simulation folder names and (optionally) random seeds
@@ -259,8 +268,9 @@ def readHybStatus(hybFile, sizes, nstep_skip=0, coarse_time=1, nstep_max='all', 
 ### extract steps per frame from hyb status file
 def getStepsPerFrameHyb(hybFile, coarse_time=1):
 	ars.checkFileExist(hybFile, "hybridization status")
+	steps_per_frame = 0
 	with open(hybFile, 'r') as f:
-		next(f)
+		next(f) # skip first timestep
 		for line in f:
 			if not ars.isnumber(line.split()[0]):
 				steps_per_frame = int(line.split()[1])
@@ -272,18 +282,21 @@ def getStepsPerFrameHyb(hybFile, coarse_time=1):
 def checkStepsPerFrameSame(simFolds, datFileName, coarse_time=1, requireSame=True, isHyb=False):
 	nsim = len(simFolds)
 
-	### set steps per frame function
-	getStepsPerFrame = ars.getStepsPerFrame
-	if isHyb: getStepsPerFrame = getStepsPerFrameHyb
-
 	### get reference steps per frame
 	datFile = simFolds[0] + datFileName
-	steps_per_frame = getStepsPerFrame(datFile, coarse_time)
+	if not isHyb: 
+		steps_per_frame = ars.getStepsPerFrame(datFile, coarse_time)
+	else:
+		steps_per_frame = getStepsPerFrameHyb(datFile, coarse_time)
 
 	### check consistency
 	for i in range(1, nsim):
 		datFile = simFolds[i] + datFileName
-		if getStepsPerFrame(datFile, coarse_time) != steps_per_frame:
+		if not isHyb:
+			match = (ars.getStepsPerFrame(datFile, coarse_time) == steps_per_frame)
+		else:
+			match = (getStepsPerFrameHyb(datFile, coarse_time) == steps_per_frame)
+		if not match:
 			if not requireSame:
 				steps_per_frame = 0
 			else:
@@ -295,15 +308,15 @@ def checkStepsPerFrameSame(simFolds, datFileName, coarse_time=1, requireSame=Tru
 
 
 ### prepare basic DNAfold ovito scene
-def setOvitoBasics(pipeline):
+def setOvitoBasics(pipeline, visCell=False, zoomToCell=False):
 
 	### import ovito
 	from ovito import scene
 	from ovito.vis import Viewport
 
-	### disable simulation cell
+	### set cell visibility for zooming
 	cell_vis = pipeline.source.data.cell.vis
-	cell_vis.enabled = False
+	cell_vis.enabled = zoomToCell
 
 	### set default particle radius and bond width
 	particle_vis = pipeline.source.data.particles.vis
@@ -338,6 +351,9 @@ def setOvitoBasics(pipeline):
 	viewport.camera_dir = (-1,1,1)
 	viewport.camera_up = (0,-1,0)
 	viewport.zoom_all()
+
+	### set final cell visibility
+	cell_vis.enabled = visCell
 
 	### results
 	return pipeline
@@ -695,6 +711,46 @@ def initPositionsOxDNA(cadFile, topFile, confFile, scaf_shift=0):
 
 	### results
 	return r, strands
+
+
+### apply rotations about the coordinate axes
+def rotateAxes(points, thetas, extrinsic=False):
+
+	### notes
+	# this function maintains the row-vector convention throughout all the
+	  # calculations; in practice, this means the 2D transformation matrix is
+	  # the transpose of the standard (column-vector) version, and the order
+	  # of extrinsic vs intrinsic matrix multiplications is swapped.
+	# by default, this code uses intrinsic rotations, simply because they are
+	  # easier to visualize.
+	# this code uses the x-y'-z'' order of rotations, which does not match any
+	  # standard convention, simply because x-axis rotations are the most likely
+	  # to be desired and z-axis rotations are the least likely.
+
+	### initialize
+	R_total = np.eye(3)
+	axes = np.arange(3)
+
+	### loop over axes
+	for axis, theta in enumerate(thetas):
+		i,j = np.roll(axes,-axis)[1:]
+		theta_rad = np.deg2rad(theta)
+		R = np.eye(3)
+
+		### rotation matrix
+		R[i,i] = np.cos(theta_rad)
+		R[i,j] = np.sin(theta_rad)
+		R[j,i] = -np.sin(theta_rad)
+		R[j,j] = np.cos(theta_rad)
+
+		### add rotation
+		if not extrinsic:
+			R_total = R @ R_total
+		else:
+			R_total = R_total @ R
+
+	### result
+	return points @ R_total
 
 
 ### simulation time step in seconds

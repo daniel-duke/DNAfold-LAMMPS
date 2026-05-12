@@ -129,7 +129,26 @@ def getNstep(datFile, nstep_skip=0, coarse_time=1):
 		nlines = i + 1 + sum(1 for _ in f)
 	nstep_recorded = int(nlines / (nbd_total + 9))
 	nstep_trimmed = int((nstep_recorded - nstep_skip - 1) / coarse_time) + 1
+	if nstep_trimmed <= 0:
+		print("Error: Cannot get number of steps in atom dump - too much initial time cut off.\n")
+		sys.exit()
 	return nstep_trimmed
+
+
+### extract effective steps per frame from lammps-style trajectory
+def getStepsPerFrame(datFile, coarse_time=1):
+	ars.checkFileExist(datFile, "trajectory")
+	steps_per_frame = 0
+	with open(datFile, 'r') as f:
+		for i, line in enumerate(f):
+			if i == 1:
+				step_initial = int(line.split()[0])
+			if i == 3:
+				nbd_total = int(line.split()[0])
+			if i > 3 and i == nbd_total + 10:
+				steps_per_frame = int(line.split()[0]) - step_initial
+				break
+	return steps_per_frame * coarse_time
 
 
 ### read the given columns from a dump file
@@ -715,7 +734,6 @@ def magicPlot(pubReady=False, useTex=False, **kwargs):
 	### additional keyword args
 	font		= None		if 'font' not in kwargs else kwargs['font']
 	size		= (8,6)		if 'size' not in kwargs else kwargs['size']
-	setBox		= 'auto'	if 'setBox' not in kwargs else kwargs['setBox']
 	shift_x		= 0			if 'shift_x' not in kwargs else kwargs['shift_x']
 	shift_y		= 0			if 'shift_y' not in kwargs else kwargs['shift_y']
 	
@@ -773,7 +791,7 @@ def initFig(figLabel='auto', Xlabel=None, Ylabel=None, Xlim=None, Ylim=None, tit
 	if ax is not None:
 		plt.sca(ax)
 		if figLabel != 'auto' and figLabel != figLabelAuto:
-			print("Warining: Unused figure label input.")
+			print("Warning: Unused figure label input.")
 	else:
 		if figLabel == 'auto':
 			plt.figure(figLabelAuto)
@@ -853,11 +871,10 @@ def plotLine(X, Y, figLabel='auto', Xlabel=None, Ylabel=None, Xlim=None, Ylim=No
 	errcapsize		= None		if 'errcapsize' not in kwargs else kwargs['errcapsize']
 	errlinewidth	= None		if 'errlinewidth' not in kwargs else kwargs['errlinewidth']
 	shadeE			= False		if 'shadeE' not in kwargs else kwargs['shadeE']
-	label			= None		if 'label' not in kwargs else kwargs['label']
 	ax				= None		if 'ax' not in kwargs else kwargs['ax']
 
 	### numpify data
-	A = np.asarray(X, dtype=float)
+	X = np.asarray(X, dtype=float)
 	Y = np.asarray(Y, dtype=float)
 	if E is not None:
 		E = np.asarray(E, dtype=float)
@@ -995,7 +1012,7 @@ def plotDists(As, figLabel='auto', Alabel=None, Alim=None, title=None, **kwargs)
 def plotHist(A, figLabel='auto', Alabel=None, nbin='auto', Alim_bin='auto', Alim_plot='auto', title=None, **kwargs):
 
 	### additional keyword args
-	useDensity		= False		if 'useDensity' not in kwargs else kwargs['useDenstiy']
+	useDensity		= False		if 'useDensity' not in kwargs else kwargs['useDensity']
 	Ylabel			= 'auto'	if 'Ylabel' not in kwargs else kwargs['Ylabel']
 	Ylim			= 'auto'	if 'Ylim' not in kwargs else kwargs['Ylim']
 	weights			= None		if 'weights' not in kwargs else kwargs['weights']
@@ -1029,11 +1046,16 @@ def plotHist(A, figLabel='auto', Alabel=None, nbin='auto', Alim_bin='auto', Alim
 	plotMed			= False		if 'plotMed' not in kwargs else kwargs['plotMed']
 	plotStd			= False		if 'plotStd' not in kwargs else kwargs['plotStd']
 	avg_label		= 'auto'	if 'avg_label' not in kwargs else kwargs['avg_label']
-	avg_color		= 'red'		if 'avg_color' not in kwargs else kwargs['avg_color']
 	med_label		= 'auto'	if 'med_label' not in kwargs else kwargs['med_label']
-	med_color		= 'red'		if 'med_color' not in kwargs else kwargs['med_color']
 	std_label		= 'auto'	if 'std_label' not in kwargs else kwargs['std_label']
+	avg_color		= 'red'		if 'avg_color' not in kwargs else kwargs['avg_color']
+	med_color		= 'red'		if 'med_color' not in kwargs else kwargs['med_color']
 	std_color		= 'red'		if 'std_color' not in kwargs else kwargs['std_color']
+	avg_precision	= 2			if 'avg_precision' not in kwargs else kwargs['avg_precision']
+	med_precision	= 2			if 'med_precision' not in kwargs else kwargs['med_precision']
+	std_precision	= 2			if 'std_precision' not in kwargs else kwargs['std_precision']
+	xtick_spacing	= None		if 'xtick_spacing' not in kwargs else kwargs['xtick_spacing']
+	ytick_spacing	= None		if 'ytick_spacing' not in kwargs else kwargs['ytick_spacing']
 	ax				= None		if 'ax' not in kwargs else kwargs['ax']
 	hush			= True		if 'hush' not in kwargs else kwargs['hush']
 
@@ -1371,7 +1393,7 @@ def plotHist(A, figLabel='auto', Alabel=None, nbin='auto', Alim_bin='auto', Alim
 		else:
 			line.set_color(avg_color)
 		if avg_label is not None:
-			line.set_label(f"{avg_label} = {avg:0.2f}")
+			line.set_label(f"{avg_label} = {avg:0.{avg_precision}f}")
 
 	### median line
 	if plotMed:
@@ -1381,7 +1403,7 @@ def plotHist(A, figLabel='auto', Alabel=None, nbin='auto', Alim_bin='auto', Alim
 		else:
 			line.set_color(med_color)
 		if med_label is not None:
-			line.set_label(f"{med_label} = {med:0.2f}")
+			line.set_label(f"{med_label} = {med:0.{med_precision}f}")
 
 	### standard deviation lines
 	if plotStd:
@@ -1396,13 +1418,19 @@ def plotHist(A, figLabel='auto', Alabel=None, nbin='auto', Alim_bin='auto', Alim
 		else:
 			line.set_color(std_color)
 		if std_label is not None:
-			line.set_label(f"{std_label} = {std:0.2f}")
+			line.set_label(f"{std_label} = {std:0.{std_precision}f}")
 
 	### set y-axis limits
 	if Ylim is not None:
 		plt.ylim(bottom=Ylim[0], auto=True)
 		if Ylim[1] != 0:
 			plt.ylim(top=Ylim[1])
+
+	### set tick spacing
+	if xtick_spacing is not None:
+		plt.gca().xaxis.set_major_locator(plt.MultipleLocator(xtick_spacing))
+	if ytick_spacing is not None:
+		plt.gca().yaxis.set_major_locator(plt.MultipleLocator(ytick_spacing))
 
 	### create legend
 	if legend:

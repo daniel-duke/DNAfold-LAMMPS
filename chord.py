@@ -20,6 +20,7 @@ def main():
 	parser.add_argument('--rstapFile',		type=str, default=None,		help='if reserving staples, name of reserved staples file')
 	parser.add_argument('--linearScaf',		action='store_true',		help='whether to add backbone bond between scaffold ends')
 	parser.add_argument('--scaf-shift',		type=int, default=0,		help='if linear scaffold, bead shift for cut location (3\' end chasing 5\' end)')
+	parser.add_argument('--saveFig',		action='store_true',		help='whether to save pdf of figures')
 	
 	### set arguments
 	args = parser.parse_args()
@@ -27,6 +28,7 @@ def main():
 	rstapFile = args.rstapFile
 	linearScaf = args.linearScaf
 	scaf_shift = args.scaf_shift
+	saveFig = args.saveFig
 
 
 ################################################################################
@@ -41,11 +43,15 @@ def main():
 	strands, complements = utils.buildDNAfoldModel(cadFile)[:2]
 	strands = np.array(strands)+1
 
+	### create figures folder
+	if saveFig: ars.createSafeFold("analysis/figures")
+
 	### plot chord diagram
 	plotChords(strands, complements, linearScaf, scaf_shift, reserved_strands)
+	if saveFig: plt.savefig("analysis/figures/chord.pdf")
 
 	### display
-	plt.show()
+	if not saveFig: plt.show()
 
 
 ################################################################################
@@ -69,6 +75,7 @@ def plotChords(strands, complements, linearScaf=False, scaf_shift=0, reserved_st
 	ars.magicPlot(size=(6,6))
 	plt.figure("Chord")
 	plt.axis('off')
+	plt.tight_layout()
 
 	### plot scaffold bonds (shifted)
 	ars.plotLine(x_shifted, y_shifted, "Chord", color='black', zorder=3)

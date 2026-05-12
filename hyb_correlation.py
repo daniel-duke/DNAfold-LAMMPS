@@ -19,8 +19,8 @@ import os
 # this script reads a batch of DNAfold trajectories and calculates the correlation
   # of the staple hybridization times with some measure of the final product
   # quality (for now, either crystallinity or final number of bound staples).
-# this script will only work if "backend_basics.py" has already been run for
-  # the given simulation (requires a populated "analysis" folder).
+# this script will only work if "backend_basics.py" has already been run
+  # for each simulation (requires a populated "analysis" folder).
 # misbonds are not counted as hybridizations.
 # the hybridization / product quality correlation (hybCorr) is a rather simple
   # concept when applied to individual beads; however, when extracting a
@@ -45,7 +45,7 @@ def main():
 	parser.add_argument('--cadFile',		type=str, default=None,			help='if using cadnano positions, name of caDNAno file')
 	parser.add_argument('--oxFiles',		type=str, nargs=2,				help='if using oxdna positions, name of topology and configuration files')
 	parser.add_argument('--geoFile',		type=str, default=None,			help='if using lammps positions, name of geometry file')
-	parser.add_argument('--nstep-skip',		type=float, default=0,			help='if not loading results, number of recorded initial steps to skip')
+	parser.add_argument('--nstep-skip',		type=float, default=0,			help='if not loading results, number of initial steps to skip')
 	parser.add_argument('--coarse-time',	type=int, default=1,			help='if not loading results, coarse factor for time steps')
 	parser.add_argument('--loadResults',	action='store_true',			help='whether to load the results from a pickle file')
 	parser.add_argument('--nstep-max',		type=float, default=0,			help='max number of extracted steps to use, excluding initial frame (0 for all)')

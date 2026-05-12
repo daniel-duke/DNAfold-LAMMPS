@@ -10,9 +10,12 @@ import os
 # this script reads a DNAfold trajectory (or a batch of trajectories) and
   # writes an ovito session state file that visualizes the simulation (or 
   # all the simulations) at once.
-# this script will only work if "backend_basics.py" has already been run for
-  # the given simulation (requires a populated "analysis" folder).
-
+# this script will only work if "backend_basics.py" has already been run
+  # for each simulation (requires a populated "analysis" folder).
+# by default, this script analyzes all steps from each simulation (instead of 
+  # limiting the analyzed steps by shortest simulation) since there is no
+  # harm in doing so (no ensemble data is gathered or calculated).
+  
 
 ################################################################################
 ### Parameters
@@ -25,16 +28,20 @@ def main():
 	parser.add_argument('--simFold',		type=str, default=None,		help='name of simulation folder, used if no copies file, defaults to current folder')
 	parser.add_argument('--doUnification',	action='store_true',		help='whether to unwrap the scaffold and place hybridized staples on their bound scaffold')
 	parser.add_argument('--doAlignment',	action='store_true',		help='whether to align the principal axes of the scaffold with the simulation box when sufficiently folded')
+	parser.add_argument('--nstep-skip',		type=float, default=0,		help='if unifying or aligning, number of recorded initial steps to skip')
+	parser.add_argument('--coarse-time',	type=int, default=1,		help='if unifying or aligning, coarse factor for time steps')
+	parser.add_argument('--nstep-max',		type=float, default=None,	help='if unifying or aligning, max number of steps to extract, excluding first step (defualt to all)')
 	parser.add_argument('--align-type',		type=str, default='rmsd',	help='if aligning, what method to use (rmsd, pcs)')
-	parser.add_argument('--align-cut',		type=float, default=0.8,	help='if aligning, fraction of native scaffold hybridizations required to deem the scaffold "sufficiently folded"')
+	parser.add_argument('--align-cut',		type=float, default=0.8,	help='if aligning, fraction of native scaffold hybridizations required to deem the scaffold sufficiently folded for alignment')
 	parser.add_argument('--axis-thetas',	type=float, nargs=3,		help='if aligning, rotation angles (in degrees) of the aligned positions about the three coordinate axes (x,y,z)')
 	parser.add_argument('--cadFile',		type=str, default=None,		help='if aligning by RMSD and using cadnano positions, name of caDNAno file')
 	parser.add_argument('--oxFiles',		type=str, nargs=2,			help='if aligning by RMSD and using oxdna positions, name of topology and configuration files')
 	parser.add_argument('--geoFile',		type=str, default=None,		help='if aligning by RMSD and using lammps positions, name of geometry file')
-	parser.add_argument('--coarse-time',	type=int, default=1,		help='if unifying or aligning, coarse factor for time steps')
+	parser.add_argument('--loadResults',	action='store_true',		help='whether to load the results from a pickle file')
 	parser.add_argument('--noOvito',		action='store_true',		help='whether to write ovito session state file')
 	parser.add_argument('--hideStap',		action='store_true',		help='whether to hide all staples from view, only showing scaffold')
-	parser.add_argument('--win-render',		type=str, default=None,		help='what window to render (none, front, side_ortho, side_perspec, corner)')
+	parser.add_argument('--win-render',		type=str, default=None,		help='what window to render (none, front, side_ortho, side_perspective, corner)')
+	parser.add_argument('--win-size',		type=float, nargs=2,		help='if rendering, pixel size of the window (default to [1000,1000])')
 	parser.add_argument('--frame-rate',		type=float, default=10,		help='if rendering, frame rate of movie (frames per second)')
 	parser.add_argument('--frame-start',	type=int, default=0,		help='if rendering, first frame of the movie')
 	parser.add_argument('--frame-stop',		type=int, default=None,		help='if rendering, last frame of the movie (None for last step)')
@@ -53,16 +60,20 @@ def main():
 	simFold = args.simFold
 	doUnification = args.doUnification
 	doAlignment = args.doAlignment
+	nstep_skip = args.nstep_skip
+	coarse_time = args.coarse_time
+	nstep_max = args.nstep_max
 	align_type = args.align_type
 	align_cut = args.align_cut
 	axis_thetas = args.axis_thetas
 	cadFile = args.cadFile
 	oxFiles = args.oxFiles
 	geoFile = args.geoFile
-	coarse_time = args.coarse_time
+	loadResults = args.loadResults
 	noOvito = args.noOvito
 	hideStap = args.hideStap
 	win_render = args.win_render
+	win_size = args.win_size
 	frame_rate = args.frame_rate
 	frame_start = args.frame_start
 	frame_stop = args.frame_stop
@@ -72,12 +83,13 @@ def main():
 	if doAlignment and doUnification:
 		print("Error: Choose either unification (with no alignment) or aligment (which includes unification).\n")
 		sys.exit()
+
+	### interpret input
+	nstep_max = 'all' if nstep_max is None else int(nstep_max)+1
 	if axis_thetas is None:
 		axis_thetas = [0,0,0]
-
-	### check position source for aligning by RMSD
-	if doAlignment and align_type == 'rmsd':
-		source_r = utils.getPositionSource(cadFile, oxFiles, geoFile)
+	if win_size is None:
+		win_size = [1000,1000]
 
 
 ################################################################################
@@ -92,7 +104,8 @@ def main():
 
 	### get ideal positions
 	r_ideal = None
-	if doAlignment and align_type == 'rmsd':
+	if doAlignment and align_type == 'rmsd' and not loadResults:
+		source_r = utils.getPositionSource(cadFile, oxFiles, geoFile)
 		if source_r == 'cadnano':
 			r_ideal = utils.initPositionsCaDNAno(cadFile, scaf_shift)[0]
 		elif source_r == 'oxdna':
@@ -100,7 +113,7 @@ def main():
 		elif source_r == 'lammps':
 			r_ideal = ars.readGeo(geoFile)[0]
 
-	### initialize ovito
+	### initialize pipeline
 	if not noOvito:
 
 		### import ovito
@@ -118,7 +131,7 @@ def main():
 		### set up pipeline
 		pipeline = import_file(geoFile, atom_style="molecular")
 		pipeline.add_to_scene()
-		pipeline = utils.setOvitoBasics(pipeline)
+		pipeline = utils.setOvitoBasics(pipeline, zoomToCell=True)
 
 	### add trajectories
 	visible = False
@@ -129,48 +142,53 @@ def main():
 		if simIndex == 0:
 			visible = True
 
-		### get centered trajectory
-		datFile = simFolds[nsim-i-1] + "analysis/trajectory_centered.dat"
+		### calculations
+		if not loadResults and (doUnification or doAlignment):
+			print() # for nice output
 
-		### for nice output
-		if doUnification or doAlignment:
-			print()
+			### unify trajectory
+			if doUnification:
 
-		### unify trajectory
-		if doUnification:
+				### read data
+				datFile = simFolds[simIndex] + "analysis/trajectory_centered.dat"
+				points, _, dbox, steps_per_frame = ars.readAtomDump(datFile, nstep_skip, coarse_time, nstep_max=nstep_max, ignorePBC=True, getStepsPerFrame=True)
 
-			### read data
-			points, _, dbox, steps_per_frame = ars.readAtomDump(datFile, coarse_time=coarse_time, ignorePBC=True, getStepsPerFrame=True)
+				### calculations
+				points_unified = unifyTrajectory(points, dbox, strands, complements, n_scaf, r12_cut_hyb)
+				points_final = utils.rotateAxes(points_unified, axis_thetas)
 
-			### calculations
-			points_unified = unifyTrajectory(points, dbox, strands, complements, n_scaf, r12_cut_hyb)
-			points_final = rotateAxes(points_unified, axis_thetas)
+				### write data
+				outDatFile = simFolds[simIndex] + "analysis/trajectory_unified.dat";
+				ars.writeAtomDump(outDatFile, dbox, points_final, strands, steps_per_frame, setColor=False)
 
-			### write data
-			outDatFile = simFolds[nsim-i-1] + "analysis/trajectory_unified.dat";
-			ars.writeAtomDump(outDatFile, dbox, points_final, strands, steps_per_frame, setColor=False)
-			datFile = outDatFile
+			### align trajectory
+			if doAlignment:
 
-		### align trajectory
-		if doAlignment:
+				### read data
+				hybFile = simFolds[simIndex] + "analysis/hyb_status.dat"
+				hyb_status = utils.readHybStatus(hybFile, sizes, coarse_time=coarse_time)
+				points, _, dbox, steps_per_frame = ars.readAtomDump(datFile, nstep_skip, coarse_time, nstep_max=nstep_max, ignorePBC=True, getStepsPerFrame=True)
 
-			### read data
-			hybFile = simFolds[nsim-i-1] + "analysis/hyb_status.dat"
-			hyb_status = utils.readHybStatus(hybFile, sizes, coarse_time=coarse_time)
-			points, _, dbox, steps_per_frame = ars.readAtomDump(datFile, coarse_time=coarse_time, ignorePBC=True, getStepsPerFrame=True)
+				### calculations
+				datFile = simFolds[simIndex] + "analysis/trajectory_centered.dat"
+				points_aligned = alignTrajectory(points, hyb_status, dbox, strands, complements, n_scaf, align_type, align_cut, r12_cut_hyb, r_ideal)
+				points_final = utils.rotateAxes(points_aligned, axis_thetas)
 
-			### calculations
-			points_aligned = alignTrajectory(points, hyb_status, dbox, strands, complements, n_scaf, align_type, align_cut, r12_cut_hyb, r_ideal)
-			points_final = rotateAxes(points_aligned, axis_thetas)
-
-			### write data
-			outDatFile = simFolds[nsim-i-1] + "analysis/trajectory_aligned.dat";
-			ars.writeAtomDump(outDatFile, dbox, points_final, strands, steps_per_frame, setColor=False)
-			datFile = outDatFile
+				### write data
+				outDatFile = simFolds[simIndex] + "analysis/trajectory_aligned.dat";
+				ars.writeAtomDump(outDatFile, dbox, points_final, strands, steps_per_frame, setColor=False)
 
 		### add trajectory to pipeline
 		if not noOvito:
-			traj_pipeline = import_file(datFile, multiple_frames=True)
+
+			### get trajectory
+			datFile = simFolds[simIndex] + "analysis/trajectory_centered.dat"
+			if doUnification:
+				datFile = simFolds[simIndex] + "analysis/trajectory_unified.dat"
+			if doAlignment:
+				datFile = simFolds[simIndex] + "analysis/trajectory_aligned.dat"
+
+			### modify trajectory
 			traj_mod = LoadTrajectoryModifier(enabled=visible)
 			traj_mod.source.load(datFile)
 			pipeline.modifiers.append(traj_mod)
@@ -199,7 +217,7 @@ def main():
 				viewport = scene.viewports[0]
 			elif win_render == 'side_ortho':
 				viewport = scene.viewports[1]
-			elif win_render == 'side_perspec':
+			elif win_render == 'side_perspective':
 				viewport = scene.viewports[2]
 			elif win_render == 'corner':
 				viewport = scene.viewports[3]
@@ -210,7 +228,7 @@ def main():
 			### write movie file
 			movFile = outFold + "vis_folding_" + win_render + ".mp4"
 			if frame_stop is None: frame_stop = pipeline.num_frames-1
-			viewport.render_anim(size=(1000,1000), filename=movFile, fps=frame_rate, range=[frame_start,frame_stop], every_nth=coarse_frames)
+			viewport.render_anim(size=win_size, filename=movFile, fps=frame_rate, range=[frame_start,frame_stop], every_nth=coarse_frames, alpha=True)
 
 		### write ovito file
 		ovitoFile = outFold + "vis_folding.ovito"
@@ -363,49 +381,6 @@ def alignTrajectory(points, hyb_status, dbox, strands, complements, n_scaf, alig
 
 	### result
 	return points_unified
-
-
-################################################################################
-### Calculation Managers
-
-### apply rotations about the coordinate axes
-def rotateAxes(points, thetas, extrinsic=False):
-
-	### notes
-	# this function maintains the row-vector convention throughout all the
-	  # calculations; in practice, this means the 2D transformation matrix is
-	  # the transpose of the standard (column-vector) version, and the order
-	  # of extrinsic vs intrinsic matrix multiplications is swapped.
-	# by default, this code uses intrinsic rotations, simply because they are
-	  # easier to visualize.
-	# this code uses the x-y'-z'' order of rotations, which does not match any
-	  # standard convention, simply because x-axis rotations are the most likely
-	  # to be desired and z-axis rotations are the least likely.
-
-	### initialize
-	R_total = np.eye(3)
-	axes = np.arange(3)
-
-	### loop over axes
-	for axis, theta in enumerate(thetas):
-		i,j = np.roll(axes,-axis)[1:]
-		theta_rad = np.deg2rad(theta)
-		R = np.eye(3)
-
-		### rotation matrix
-		R[i,i] = np.cos(theta_rad)
-		R[i,j] = np.sin(theta_rad)
-		R[j,i] = -np.sin(theta_rad)
-		R[j,j] = np.cos(theta_rad)
-
-		### add rotation
-		if not extrinsic:
-			R_total = R @ R_total
-		else:
-			R_total = R_total @ R
-
-	### result
-	return points @ R_total
 
 
 ### run the script

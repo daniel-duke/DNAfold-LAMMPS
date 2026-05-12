@@ -23,33 +23,35 @@ def main():
 
 	### get arguments
 	parser = argparse.ArgumentParser()
-	parser.add_argument('--copiesFile',		type=str, default=None,					help='name of copies file (first column - simulation folder names)')
-	parser.add_argument('--simFold',		type=str, default=None,					help='name of simulation folder, used if no copies file, defaults to current folder')
-	parser.add_argument('--clusterFile',	type=str, default=None,					help='name of cluster file, only used for crystallinity')	
-	parser.add_argument('--nstep-skip',		type=float, default=0,					help='if not loading results, number of recorded initial steps to skip')
-	parser.add_argument('--coarse-time',	type=int, default=1,					help='if not loading results, coarse factor for time steps')
-	parser.add_argument('--doRMSD',			action='store_true',					help='whether to calculate RMSD')
-	parser.add_argument('--cadFile',		type=str, default=None,					help='if using cadnano positions, name of caDNAno file')
-	parser.add_argument('--oxFiles',		nargs=2, type=str, default=None,		help='if using oxdna positions, name of topology and configuration files')
-	parser.add_argument('--geoFile',		type=str, default=None,					help='if using lammps positions, name of geometry file')
-	parser.add_argument('--doACN',			action='store_true',					help='whether to calculate ACN')		
-	parser.add_argument('--tail',			type=float, default=0,					help='time (in seconds) at end of simulation to use for calculating mean structure for ACN (defaults to last step)')
-	parser.add_argument('--loadResults',	action='store_true',					help='whether to load the results from a pickle file')
-	parser.add_argument('--nstep-max',		type=float, default=0,					help='max number of extracted steps to use, excluding initial frame (0 for all)')
-	parser.add_argument('--cmap-type',		type=str, default='rank',				help='if multiple simulations, how to assign colors to simulations (rank, value)')
-	parser.add_argument('--crys-clim', 		nargs=2, type=float, default=[0.4,0.8],	help='if using value colormap, min/max crystallinity of colormap')
-	parser.add_argument('--rmsd-clim',		nargs=2, type=float, default=None,		help='if using value colormap, minimum RMSD of colormap')
-	parser.add_argument('--mov-avg-win',	type=float, default=None,				help='window size (in seconds) for moving average')
-	parser.add_argument('--gauss-sigma',	type=float, default=None,				help='smoothing scale (in seconds) for gaussian kernel')
-	parser.add_argument('--saveFig',		action='store_true',					help='whether to save pdf of figures')
+	parser.add_argument('--copiesFile',		type=str, default=None,		help='name of copies file (first column - simulation folder names)')
+	parser.add_argument('--simFold',		type=str, default=None,		help='name of simulation folder, used if no copies file, defaults to current folder')
+	parser.add_argument('--clusterFile',	type=str, default=None,		help='name of cluster file, only used for crystallinity')	
+	parser.add_argument('--time-skip',		type=float, default=0,		help='if not loading results, initial time (in seconds) to skip')
+	parser.add_argument('--coarse-time',	type=int, default=1,		help='if not loading results, coarse factor for time steps')
+	parser.add_argument('--time-span',		type=float, default=None,	help='if not loading results, duration of time (in seconds) to analyze')
+	parser.add_argument('--RMSD',			action='store_true',		help='whether to calculate RMSD')
+	parser.add_argument('--cadFile',		type=str, default=None,		help='if using cadnano positions, name of caDNAno file')
+	parser.add_argument('--oxFiles',		type=str, nargs=2,			help='if using oxdna positions, name of topology and configuration files')
+	parser.add_argument('--geoFile',		type=str, default=None,		help='if using lammps positions, name of geometry file')
+	parser.add_argument('--ACN',			action='store_true',		help='whether to calculate ACN')		
+	parser.add_argument('--tail',			type=float, default=0,		help='time (in seconds) at end of simulation to use for calculating mean structure for ACN (defaults to last step)')
+	parser.add_argument('--loadResults',	action='store_true',		help='whether to load the results from a pickle file')
+	parser.add_argument('--nstep-max',		type=float, default=0,		help='max number of extracted steps to use, excluding initial frame (0 for all)')
+	parser.add_argument('--cmap-type',		type=str, default='rank',	help='if multiple simulations, how to assign colors to simulations (rank, value)')
+	parser.add_argument('--crys-clim', 		type=float, nargs=2,		help='if using value colormap, min/max crystallinity of colormap')
+	parser.add_argument('--rmsd-clim',		type=float, nargs=2,		help='if using value colormap, minimum RMSD of colormap')
+	parser.add_argument('--mov-avg-win',	type=float, default=None,	help='window size (in seconds) for moving average')
+	parser.add_argument('--gauss-sigma',	type=float, default=None,	help='smoothing scale (in seconds) for gaussian kernel')
+	parser.add_argument('--saveFig',		action='store_true',		help='whether to save pdf of figures')
 
 	### set arguments
 	args = parser.parse_args()
 	copiesFile = args.copiesFile
 	simFold = args.simFold
 	clusterFile = args.clusterFile
-	nstep_skip = int(args.nstep_skip)
+	time_skip = args.time_skip
 	coarse_time = args.coarse_time
+	time_span = args.time_span
 	doRMSD = args.doRMSD
 	cadFile = args.cadFile
 	oxFiles = args.oxFiles
@@ -65,6 +67,10 @@ def main():
 	gauss_sigma = args.gauss_sigma
 	saveFig = args.saveFig
 	paramFlag = False
+
+	### set long defaults
+	if crys_clim is None:
+		crys_clim = [0.4,0.8]
 
 	### check for conflicting directives
 	if copiesFile is not None and clusterFile is not None:
@@ -130,13 +136,26 @@ def main():
 			elif source_r == 'lammps':
 				r_ideal = ars.readGeo(geoFile)[0][:n_scaf]
 
+		### get number of steps to skip
+		nstep_skip = int(time_skip/utils.getTimeStep(steps_per_frame))
+
 		### get minimum number of steps
 		nstep_allSim = np.zeros(nsim,dtype=int)
 		for i in range(nsim):
 			datFile = simFolds[i] + "analysis/trajectory_centered.dat"
 			nstep_allSim[i] = ars.getNstep(datFile, nstep_skip, coarse_time)
 		nstep_min = int(min(nstep_allSim))
-		nstep_use = nstep_min if nstep_max == 0 else min([nstep_min,nstep_max+1])
+
+		### determine number of steps to use
+		if time_span is None:
+			nstep_use = nstep_min
+		else:
+			nstep_span = int(time_span/(utils.getTimeStep(steps_per_frame)*coarse_time))+1
+			if nstep_span <= nstep_min:
+				nstep_use = nstep_span
+			else:
+				print("Error: Time span is longer than simulation time.\n")
+				sys.exit()
 
 		### whole scaffold analysis
 		if clusterFile is None:

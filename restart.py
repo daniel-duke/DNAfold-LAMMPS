@@ -52,7 +52,7 @@ def main():
 
 	### get random seeds
 	if astapFile is not None:
-		rseeds = utils.getRseeds(copiesFile, rseed, rseed_seq=1)
+		rseeds = utils.getRseeds(copiesFile, rseed, getRseedSeq=False)
 
 	### loop over simulations
 	for i in range(nsim):

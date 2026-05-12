@@ -10,8 +10,8 @@ import sys
 ## Description
 # this script reads a batch of hybridization time trajectories, calculates
   # the free staple kinetics and number of hybridizations, and plots them.
-# this script will only work if "backend_basics.py" has already been run for
-  # the given simulation (requires a populated "analysis" folder).
+# this script will only work if "backend_basics.py" has already been run
+  # for each given simulation (requires a populated "analysis" folder).
 
 
 ################################################################################

@@ -17,6 +17,10 @@ import sys
 # both atom indexing and strand indexing start at 1 (not 0), which may seem
   # like a poor choice given this python code, but it makes printing geometries
   # and atom dumps much easier.
+# by default, this script analyzes all steps from each simulation (instead of 
+  # limiting the analyzed steps by shortest simulation); since the goal of this
+  # script is to prepare simulations for analysis instead of performing final
+  # analysis, this is best practice in most cases. 
 
 
 ################################################################################
@@ -34,7 +38,7 @@ def main():
 	parser.add_argument('--hybFileName',	type=str, default=None,		help='name of trajectory file (default to hyb_params.txt)')
 	parser.add_argument('--nstep-skip',		type=float, default=0,		help='number of recorded initial steps to skip')
 	parser.add_argument('--coarse-time',	type=int, default=1,		help='coarse factor for time steps')
-	parser.add_argument('--nstep-max',		type=float, default=0,		help='max number of recorded steps to use, excluding initial frame (0 for all)')
+	parser.add_argument('--nstep-max',		type=float, default=None,	help='max number of steps to extract, excluding first step (defualt to all)')
 	parser.add_argument('--scaf-shift',		type=int, default=0,		help='if linear scaffold, bead shift for cut location (only stored, not used for calculation)')
 
 	### set arguments
@@ -47,13 +51,8 @@ def main():
 	hybFileName = args.hybFileName
 	nstep_skip = int(args.nstep_skip)
 	coarse_time = args.coarse_time
-	nstep_max = int(args.nstep_max)
+	nstep_max = args.nstep_max
 	scaf_shift = args.scaf_shift
-
-	### interpret input
-	nstep_max += 1
-	if nstep_max == 1:
-		nstep_max = 'all'
 
 	### set file names
 	if geoFileName is None:
@@ -64,6 +63,9 @@ def main():
 		bondsFileName = "dump_bonds.dat"
 	if hybFileName is None:
 		hybFileName = "hyb_params.txt"
+
+	### interpret input
+	nstep_max = 'all' if nstep_max is None else int(nstep_max)+1
 
 
 ################################################################################

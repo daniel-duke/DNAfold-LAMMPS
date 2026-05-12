@@ -39,8 +39,8 @@ def main():
 	if useDanielFiles:
 
 		### design
-		desID = "2HBx4"				# design identification, used to find caDNAno file, also to determine output folder
-		rstapTag = None				# tag for reserved staples file (None for not reserving staples)
+		desID = "2HBx4"			# design identification, used to find caDNAno file, also to determine output folder
+		rstapTag = ""			# tag for reserved staples file (None for not reserving staples)
 		confTag = None				# if starting bound, tag for oxDNA configuration file (None for caDNAno positions)
 		rseed = 1					# random seed, used for initializing staple positions and LAMMPS thermostat
 		rseed_seq = 1				# random seed for sequence (None to match general random seed)
@@ -52,11 +52,11 @@ def main():
 		nsim = 3					# number of simulations, starting with given random seed and incrementing by 1 for each simulation
 
 		### parameters
-		nstep_relax		= 1E6		# steps		- number of relaxation steps (relax to init temperature)
+		nstep_relax		= 1E5		# steps		- number of relaxation steps (relax to init temperature)
 		nstep_fold		= 4E6		# steps		- number of folding steps (init to final temperature)
 		nstep_hold		= 0			# steps		- number of folding steps (stay at final temperature)
 		dump_every		= 1E5		# steps		- number of steps between positions dumps
-		dbox			= 40		# nm		- periodic boundary diameter
+		dbox			= 60		# nm		- periodic boundary diameter
 		T_init			= 25		# C			- initial temperature
 		T_final			= 25		# C			- final temperature
 		ncopy_stap		= 1 		# int		- number of copies for each staple
@@ -64,9 +64,9 @@ def main():
 		scaf_shift		= 0			# int		- if linear scaffold, bead shift for cut location (3' end chasing 5' end)
 		forceBind		= False		# bool		- whether to force hybridization (not applied if >1 staple copies)
 		startBound		= False		# bool		- whether to start at caDNAno positions
-		seqDepHyb		= True		# bool		- whether to use sequence dependent hybridization energies
+		seqDepHyb		= False		# bool		- whether to use sequence dependent hybridization energies
 		misbinding		= False		# bool		- whether to include misbinding (only scaf-stap currently)
-		nlevel_U		= 6			# int		- number of hybridization energy levels (bond types)
+		nlevel_U		= 1			# int		- number of hybridization energy levels (bond types)
 		npoint_T		= 1			# int		- number of points for hybridization energy vs temperature line (for each bead pair)
 
 		### get input files

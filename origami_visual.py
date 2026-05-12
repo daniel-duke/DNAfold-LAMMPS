@@ -25,9 +25,11 @@ def main():
 	parser.add_argument('--linearScaf',		action='store_true',		help='whether to add backbone bond between scaffold ends')
 	parser.add_argument('--scaf-shift',		type=int, default=0,		help='if linear scaffold, bead shift for cut location (3\' end chasing 5\' end)')
 	parser.add_argument('--r12-half',		type=float, default=0,		help='if using caDNAno positions, separation distance (in bead units) between overlapping half beads')
+	parser.add_argument('--axis-thetas',	type=float, nargs=3,		help='rotation angles (in degrees) of the origami about the three coordinate axes (x,y,z)')
 	parser.add_argument('--noOvito',		action='store_true',		help='whether to write ovito session state file')
-	parser.add_argument('--hideStap',		action='store_true',		help='whether to hide all staples from view, only showing scaffold')
-	parser.add_argument('--win-render',		type=str, default=None,		help='what window to render (none, front, side_ortho, side_perspec, corner)')
+	parser.add_argument('--hideStap',		action='store_true',		help='whether to hide all staples from view and ')
+	parser.add_argument('--win-render',		type=str, default=None,		help='what window to render (none, front, side_ortho, side_perspective, corner)')
+	parser.add_argument('--win-size',		type=float, nargs=2,		help='if rendering, pixel size of the window (default to [1000,1000])')
 	
 	### set arguments
 	args = parser.parse_args()
@@ -38,9 +40,17 @@ def main():
 	linearScaf = args.linearScaf
 	scaf_shift = args.scaf_shift
 	r12_half = args.r12_half
+	axis_thetas = args.axis_thetas
 	noOvito = args.noOvito
 	hideStap = args.hideStap
 	win_render = args.win_render
+	win_size = args.win_size
+
+	### set long defaults
+	if axis_thetas is None:
+		axis_thetas = [0,0,0]
+	if win_size is None:
+		win_size = [1000,1000]
 
 	### check position source
 	source_r = utils.getPositionSource(cadFile, oxFiles, geoFile)
@@ -63,7 +73,7 @@ def main():
 		r, strands = ars.readGeo(geoFile)[:2]
 
 	### prepare position data
-	types, bonds, dbox3 = prepGeoData(r, strands, reserved_strands, linearScaf)
+	r, types, bonds, dbox3 = prepGeoData(r, strands, reserved_strands, linearScaf, axis_thetas)
 
 	### output folder
 	outFold = "analysis/"
@@ -77,14 +87,14 @@ def main():
 	if not noOvito:
 		ovitoFile = outFold + "vis_ideal.ovito"
 		figFile = outFold + "vis_ideal_" + win_render + ".png" if win_render is not None else None
-		writeOvito(ovitoFile, outGeoFile, figFile, hideStap, win_render)
+		writeOvito(ovitoFile, outGeoFile, figFile, hideStap, win_render, win_size)
 
 
 ################################################################################
 ### File Handlers
 
 ### write session state vito file that visualizes the geometry
-def writeOvito(ovitoFile, outGeoFile, figFile, hideStap, win_render):
+def writeOvito(ovitoFile, outGeoFile, figFile, hideStap, win_render, win_size):
 
 	### import ovito
 	from ovito import scene
@@ -123,7 +133,7 @@ def writeOvito(ovitoFile, outGeoFile, figFile, hideStap, win_render):
 			viewport = scene.viewports[0]
 		elif win_render == 'side_ortho':
 			viewport = scene.viewports[1]
-		elif win_render == 'side_perspec':
+		elif win_render == 'side_perspective':
 			viewport = scene.viewports[2]
 		elif win_render == 'corner':
 			viewport = scene.viewports[3]
@@ -132,7 +142,7 @@ def writeOvito(ovitoFile, outGeoFile, figFile, hideStap, win_render):
 			sys.exit()
 
 		### save figure
-		viewport.render_image(size=(1000,1000), filename=figFile)
+		viewport.render_image(size=win_size, filename=figFile, alpha=True)
 
 	### write ovito file
 	scene.save(ovitoFile)
@@ -155,7 +165,7 @@ def readRstap(rstapFile):
 ### Utility Functions
 
 ### get geometry data ready for visualization
-def prepGeoData(r, strands, reserved_strands, linearScaf):
+def prepGeoData(r, strands, reserved_strands, linearScaf, axis_thetas):
 	n_ori = len(strands)
 	n_scaf = sum(strands==1)
 	n_padBox = 2
@@ -178,12 +188,15 @@ def prepGeoData(r, strands, reserved_strands, linearScaf):
 	if not linearScaf:
 		bonds = np.append(bonds, [[1,1,n_scaf]], axis=0)
 
+	### rotate coordinates
+	r = utils.rotateAxes(r, axis_thetas)
+
 	### box diameter
 	dbox3 = [ max(abs(r[:,0]))+n_padBox*2.4, max(abs(r[:,1]))+n_padBox*2.4, max(abs(r[:,2]))+n_padBox*2.72 ]
 	dbox3 = [ float(2*d) for d in dbox3 ]
 
 	### return results
-	return types, bonds, dbox3
+	return r, types, bonds, dbox3
 
 
 ### run the script

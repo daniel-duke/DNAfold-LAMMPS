@@ -10,13 +10,13 @@ import sys
 # this script reads a DNAfold hybridization time trajectory (or a batch of
   # trajectories), calculates the first hybridization times, and writes 
   # geometry, trajectory, and ovito files for visualizing these results.
-# this script will only work if "backend_basics.py" has already been run for
-  # the given simulation (requires a populated "analysis" folder).
+# this script will only work if "backend_basics.py" has already been run
+  # for each simulation (requires a populated "analysis" folder).
 # there are 4 hybridization time results:
   # 1) individual geometry: first hyb time 
   # 2) individual trajectory: hyb status
   # 3) averaged geometry: averaged first hyb time
-  # 4) averaged rajectory: hyb status probability
+  # 4) averaged trajectory: hyb status probability
 
 
 ################################################################################
@@ -28,36 +28,49 @@ def main():
 	parser = argparse.ArgumentParser()
 	parser.add_argument('--copiesFile',			type=str, default=None,		help='name of copies file (first column - simulation folder names)')	
 	parser.add_argument('--simFold',			type=str, default=None,		help='name of simulation folder, used if no copies file, defaults to current folder')
+	parser.add_argument('--nstep-skip',			type=float, default=0,		help='number of recorded initial steps to skip')
+	parser.add_argument('--coarse-time',		type=int, default=1,		help='coarse factor for time steps')
+	parser.add_argument('--nstep-max',			type=float, default=None,	help='max number of steps to extract, excluding first step (defualt to all)')
 	parser.add_argument('--cadFile',			type=str, default=None,		help='if using cadnano positions, name of caDNAno file')
 	parser.add_argument('--oxFiles',			type=str, nargs=2,			help='if using oxdna positions, name of topology and configuration files')
 	parser.add_argument('--geoFile',			type=str, default=None,		help='if using lammps positions, name of geometry file')
-	parser.add_argument('--nstep-max',			type=float, default=0,		help='max number of extracted steps to use, excluding initial frame (0 for all)')
 	parser.add_argument('--includeMis',			action='store_true',		help='whether to count misbonds as hybridizations')
 	parser.add_argument('--writeIndiv',			action='store_true',		help='whether to write individual hybridization trajectories')
 	parser.add_argument('--time-avg-type',		type=str, default='max',	help='how to merge individual bead hyb times for each staple (indiv, avg, max, min)')
 	parser.add_argument('--status-avg-type',	type=str, default='min',	help='how to merge individual bead hyb status for each staple (indiv, avg, max, min)')
 	parser.add_argument('--noOvito',			action='store_true',		help='whether to write ovito session state file')
+	parser.add_argument('--noOvito',			action='store_true',		help='whether to write ovito session state file')
+	parser.add_argument('--win-render',			type=str, default=None,		help='what window to render (none, front, side_ortho, side_perspective, corner)')
+	parser.add_argument('--win-size',			type=float, nargs=2,		help='if rendering, pixel size of the window (default to [1000,1000])')
+	parser.add_argument('--frame-rate',			type=float, default=10,		help='if rendering, frame rate of movie (frames per second)')
+	parser.add_argument('--frame-start',		type=int, default=0,		help='if rendering, first frame of the movie')
+	parser.add_argument('--frame-stop',			type=int, default=None,		help='if rendering, last frame of the movie (None for last step)')
+	parser.add_argument('--coarse-frames',		type=int, default=1,		help='if rendering, coarse factor for frames')
 
 	### set arguments
 	args = parser.parse_args()
 	copiesFile = args.copiesFile
 	simFold = args.simFold
+	nstep_skip = args.nstep_skip
+	coarse_time = args.coarse_time
+	nstep_max = args.nstep_max
 	cadFile = args.cadFile
 	oxFiles = args.oxFiles
 	geoFile = args.geoFile
-	nstep_max = int(args.nstep_max)
 	includeMis = args.includeMis
 	writeIndiv = args.writeIndiv
 	time_avg_type = args.time_avg_type
 	status_avg_type = args.status_avg_type
 	noOvito = args.noOvito
+	win_render = args.win_render
+	win_size = args.win_size
+	frame_rate = args.frame_rate
+	frame_start = args.frame_start
+	frame_stop = args.frame_stop
+	coarse_frames = args.coarse_frames
 
 	### interpret input
-	if copiesFile is None:
-		writeIndiv = True
-
-	### check position source
-	source_r = utils.getPositionSource(cadFile, oxFiles, geoFile)
+	nstep_max = 0 if nstep_max is None else int(nstep_max)+1
 
 
 ################################################################################
@@ -71,11 +84,12 @@ def main():
 	strands, sizes, bonds_backbone, complements, n_scaf, nbead, scaf_shift = readConn(connFile)
 
 	### check steps per frame consistency
-	consistentStepsPerFrame = bool(utils.checkStepsPerFrameSame(simFolds, "analysis/hyb_status.dat", requireSame=False, isHyb=True))
-	if nsim > 1 and not consistentStepsPerFrame:
+	steps_per_frame = utils.checkStepsPerFrameSame(simFolds, "analysis/hyb_status.dat", requireSame=False, isHyb=True)
+	if nsim > 1 and steps_per_frame == 0:
 		print("Flag: inconsistent steps per frame, not analyzing averaged data.")
 
 	### get position data
+	source_r = utils.getPositionSource(cadFile, oxFiles, geoFile)
 	if source_r == 'cadnano':
 		r = utils.initPositionsCaDNAno(cadFile, scaf_shift)[0]
 	elif source_r == 'oxdna':
@@ -90,7 +104,7 @@ def main():
 	nstep_allSim = np.zeros(nsim,dtype=int)
 	for i in range(nsim):
 		datFile = simFolds[i] + "analysis/trajectory_centered.dat"
-		nstep_allSim[i] = ars.getNstep(datFile)
+		nstep_allSim[i] = ars.getNstep(datFile, nstep_skip, coarse_time)
 	nstep_min = int(min(nstep_allSim))
 	nstep_use = nstep_min if nstep_max == 0 else min([nstep_min,nstep_max+1])
 
@@ -106,7 +120,7 @@ def main():
 
 		### analyze hybridizations
 		hybFile = simFolds[i] + "analysis/hyb_status.dat"; print()
-		hyb_status_allSim[i], steps_per_frame = utils.readHybStatus(hybFile, sizes, nstep_max=nstep_use, n_read=n_scaf, includeMis=includeMis, getStepsPerFrame=True)
+		hyb_status_allSim[i] = utils.readHybStatus(hybFile, sizes, nstep_max=nstep_use, n_read=n_scaf, includeMis=includeMis)
 		first_hyb_times_scaled_allSim[i] = utils.calcFirstHybTimes(hyb_status_allSim[i], n_scaf)
 		
 		### adjustments for beads with no complements
@@ -122,17 +136,19 @@ def main():
 			outDatFile = simFolds[i] + "analysis/hyb_times_trajectory.dat"
 			ovitoFile = simFolds[i] + "analysis/vis_hyb_times.ovito"
 
-			### calculate individual data
+			### static data (first hyb times)
 			colors = propScafToStap(first_hyb_times_scaled_allSim[i], complements, strands, time_avg_type)
 			ars.writeGeo(outGeoFile, dbox3, r, types=strands, charges=colors, bonds=bonds_backbone)
-			colors = propScafToStap(hyb_status_allSim[i], complements, strands, status_avg_type)
 
-			### write output
+			### trajectory data (hyb status trajectory)
+			colors = propScafToStap(hyb_status_allSim[i], complements, strands, status_avg_type)
 			writeAtomDump(outDatFile, dbox3, r, colors, steps_per_frame)
-			if not noOvito: writeOvito(ovitoFile, outGeoFile, outDatFile)
+
+			### ovito visualization
+			if not noOvito: writeOvito(ovitoFile, outGeoFile, outDatFile, win_render, win_size, frame_rate, frame_start, frame_stop, coarse_frames)
 
 	### averaged hybridization times
-	if nsim > 1 and consistentStepsPerFrame:
+	if nsim > 1 and steps_per_frame:
 
 		### output files
 		outGeoFile = "analysis/hyb_times_geometry.in"
@@ -141,13 +157,17 @@ def main():
 
 		### calculate average data
 		hyb_status_avg, first_hyb_times_scaled_avg = averageHybData(hyb_status_allSim, first_hyb_times_scaled_allSim)
+		
+		### static data (first hyb times)
 		colors = propScafToStap(first_hyb_times_scaled_avg, complements, strands, time_avg_type)
 		ars.writeGeo(outGeoFile, dbox3, r, types=strands, charges=colors, bonds=bonds_backbone)
-		colors = propScafToStap(hyb_status_avg, complements, strands, status_avg_type)
 
-		### write output
+		### trajectory data (hyb probability trajectory)
+		colors = propScafToStap(hyb_status_avg, complements, strands, status_avg_type)
 		writeAtomDump(outDatFile, dbox3, r, colors, steps_per_frame)
-		if not noOvito: writeOvito(ovitoFile, outGeoFile, outDatFile)
+
+		### ovito visualization
+		if not noOvito: writeOvito(ovitoFile, outGeoFile, outDatFile, win_render, win_size, frame_rate, frame_start, frame_stop, coarse_frames)
 
 
 ################################################################################
@@ -178,7 +198,7 @@ def writeAtomDump(outDatFile, dbox3, r, colors, steps_per_frame):
 
 
 ### write session state ovito file that visualizes the geometry
-def writeOvito(ovitoFile, outGeoFile, outDatFile):
+def writeOvito(ovitoFile, outGeoFile, outDatFile, win_render, win_size, frame_rate, frame_start, frame_stop, coarse_frames):
 
 	### import ovito
 	from ovito import scene
@@ -221,6 +241,28 @@ def writeOvito(ovitoFile, outGeoFile, outDatFile):
 	### add option to hide all staples
 	pipeline.modifiers.append(ComputePropertyModifier(enabled=False, output_property='Selection', expressions=['ParticleType!=1']))
 	pipeline.modifiers.append(DeleteSelectedModifier())
+
+	### render chosen viewport
+	if win_render is not None:
+		if win_render == 'front':
+			viewport = scene.viewports[0]
+		elif win_render == 'side_ortho':
+			viewport = scene.viewports[1]
+		elif win_render == 'side_perspective':
+			viewport = scene.viewports[2]
+		elif win_render == 'corner':
+			viewport = scene.viewports[3]
+		else:
+			print("Error: Unrecognized window selection.\n")
+			sys.exit()
+
+		### render 
+
+		### write movie file
+		movFile = outFold + "vis_folding_" + win_render + ".mp4"
+		if frame_stop is None: frame_stop = pipeline.num_frames-1
+		viewport.render_anim(size=win_size, filename=movFile, fps=frame_rate, range=[frame_start,frame_stop], every_nth=coarse_frames, alpha=True)
+
 
 	### write ovito file
 	scene.save(ovitoFile)

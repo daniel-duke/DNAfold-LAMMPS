@@ -10,8 +10,8 @@ import sys
 # this script reads a DNAfold trajectory, calculates the mean structure of
   # either the entire simulations or a selection of time at the end of the
   # simulation, and saves the result to a geometry file.
-# this script will only work if "backend_basics.py" has already been run for
-  # the given simulation (requires a populated "analysis" folder).
+# this script will only work if "backend_basics.py" has already been run
+  # for each simulation (requires a populated "analysis" folder).
 # this script has two main use cases: 1) for a start bound simulation, using
   # all the steps in the trajectory to get a reference structure for later
   # RMSD calculations, and 2) for a folding simulation, using the last several
